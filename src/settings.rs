@@ -47,7 +47,7 @@ fn default_endpoint() -> String {
 }
 
 fn default_model() -> String {
-    "qwen2.5-coder-0.5b-q4_k_m.gguf".to_owned()
+    "qwen2.5-coder-0.5b-q4_0.gguf".to_owned()
 }
 
 /// What the Energy Saver button changed, so it can be restored when the mode
@@ -63,19 +63,27 @@ pub struct EnergyBackup {
 #[serde(default)]
 pub struct Settings {
     pub version: u32,
+    /// Set by the first-run wizard. Kept separate from `welcome_shown` so a
+    /// user can reopen the wizard from Settings without replaying Welcome.
+    pub setup_complete: bool,
     pub theme: String,
     pub dark_mode: bool,
     pub font_size: f32,
+    /// Editor-only zoom. Kept separate from `font_size` so Ctrl+= does not
+    /// resize the whole application chrome.
+    pub editor_font_size: f32,
+    pub font_family: String,
     pub tab_size: usize,
     pub line_numbers: bool,
     pub animations: bool,
     pub auto_complete: bool,
     pub auto_close: bool,
-    pub spellcheck: bool,
     pub completion_min_chars: usize,
     pub vsync: bool,
     pub unlimited_fps: bool,
     pub last_workspace: Option<String>,
+    /// The bundled Welcome project is shown exactly once, after install.
+    pub welcome_shown: bool,
     pub recent_files: Vec<String>,
     pub recent_folders: Vec<String>,
     pub preview_port: u16,
@@ -93,6 +101,8 @@ pub struct Settings {
     /// Preferred download when no model is installed: `q4_k_m` (better) or
     /// `q4_0` (smaller and faster on very old CPUs).
     pub ai_model_quant: String,
+    /// Optional Qwen Instruct model for the chat sidebar.
+    pub instruct_chat: bool,
     pub ai_auto_start: bool,
     pub ai_max_tokens: usize,
     pub completion_delay_ms: u64,
@@ -108,25 +118,33 @@ pub struct Settings {
     pub energy_saver: bool,
     pub energy_backup: Option<EnergyBackup>,
     pub custom_theme: Option<ThemePalette>,
+    /// A TTF/OTF copied into Kodemo's config folder by the font importer.
+    pub custom_font_path: Option<String>,
+    /// Draw Kodemo's own title bar and window controls instead of the native
+    /// decorations. Disabling it immediately restores the system frame.
+    pub custom_titlebar: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             version: 1,
+            setup_complete: false,
             theme: default_theme(),
             dark_mode: true,
             font_size: 15.0,
+            editor_font_size: 15.0,
+            font_family: "Inter".to_owned(),
             tab_size: 4,
             line_numbers: true,
             animations: true,
             auto_complete: true,
             auto_close: true,
-            spellcheck: true,
             completion_min_chars: 2,
             vsync: true,
             unlimited_fps: false,
             last_workspace: None,
+            welcome_shown: false,
             recent_files: Vec::new(),
             recent_folders: Vec::new(),
             preview_port: 8080,
@@ -141,14 +159,15 @@ impl Default for Settings {
             ai_model: default_model(),
             ai_server_path: String::new(),
             ai_model_path: String::new(),
-            ai_model_quant: "q4_k_m".to_owned(),
+            ai_model_quant: "q4_0".to_owned(),
+            instruct_chat: false,
             ai_auto_start: true,
             ai_max_tokens: 48,
             completion_delay_ms: 320,
             hover_previews: true,
             hover_audio: true,
             terminal_height: 176.0,
-            word_wrap: false,
+            word_wrap: true,
             minimap: true,
             auto_save: false,
             preview_auto_start: false,
@@ -157,6 +176,8 @@ impl Default for Settings {
             energy_saver: false,
             energy_backup: None,
             custom_theme: None,
+            custom_font_path: None,
+            custom_titlebar: false,
         }
     }
 }
@@ -207,11 +228,15 @@ impl Settings {
 
     pub fn normalize(&mut self) {
         self.font_size = self.font_size.clamp(10.0, 30.0);
+        self.editor_font_size = self.editor_font_size.clamp(10.0, 30.0);
+        if !matches!(self.font_family.as_str(), "Inter" | "System Mono" | "Space Grotesk") {
+            self.font_family = "Inter".to_owned();
+        }
         self.tab_size = self.tab_size.clamp(1, 12);
         self.completion_min_chars = self.completion_min_chars.clamp(1, 12);
         self.ai_max_tokens = self.ai_max_tokens.clamp(8, 256);
         if !matches!(self.ai_model_quant.as_str(), "q4_k_m" | "q4_0") {
-            self.ai_model_quant = "q4_k_m".to_owned();
+            self.ai_model_quant = "q4_0".to_owned();
         }
         self.completion_delay_ms = self.completion_delay_ms.clamp(120, 5000);
         // 520 ms was the old default and felt sluggish on low-end CPUs.
@@ -222,21 +247,16 @@ impl Settings {
         self.sidebar_width = self.sidebar_width.clamp(190.0, 520.0);
         self.terminal_height = self.terminal_height.clamp(100.0, 620.0);
         self.preview_port = self.preview_port.clamp(1024, 65500);
-        self.version = 1;
-        // Q4_K_M gives noticeably better answers than the old Q4_0 default,
-        // and the model is already shipped next to it. Migrate configs that
-        // still point at the previous default.
-        if self.ai_model.trim() == "qwen2.5-coder-0.5b-q4_0.gguf" {
-            self.ai_model = default_model();
+        if self
+            .custom_font_path
+            .as_deref()
+            .is_some_and(|path| !Path::new(path).is_file())
+        {
+            self.custom_font_path = None;
         }
-        if self.ai_model_path.ends_with("qwen2.5-coder-0.5b-q4_0.gguf") {
-            let upgraded = self.ai_model_path.replace(
-                "qwen2.5-coder-0.5b-q4_0.gguf",
-                "qwen2.5-coder-0.5b-q4_k_m.gguf",
-            );
-            if Path::new(&upgraded).is_file() {
-                self.ai_model_path = upgraded;
-            }
+        self.version = 1;
+        if self.ai_model.trim().is_empty() {
+            self.ai_model = default_model();
         }
         if !crate::theme::theme_names().contains(&self.theme.as_str()) {
             self.theme = "Custom".to_owned();
@@ -259,20 +279,57 @@ impl Settings {
 
     /// Known local Qwen model locations, model path first.
     pub fn find_model(&self) -> Option<PathBuf> {
-        let candidates = [
-            PathBuf::from(&self.ai_model_path),
-            // Q4_K_M is the default: it answers noticeably more accurately
-            // than Q4_0 at a similar prompt cost. The other quants stay
-            // supported as fallbacks for existing installs.
-            home_dir().join(".local/share/kodemo/models/qwen2.5-coder-0.5b-q4_k_m.gguf"),
-            home_dir().join(".local/share/kodemo/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"),
-            home_dir().join(".local/share/kodemo/models/qwen2.5-coder-0.5b-q4_0.gguf"),
-            home_dir().join(".local/share/kodemo/models/qwen2.5-coder-0.5b-instruct-q4_0.gguf"),
-            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-q4_k_m.gguf"),
-            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-q4_0.gguf"),
-            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"),
+        // An explicitly selected model always wins, so the sidebar switcher
+        // can move between the code-only and Instruct builds.
+        if !self.ai_model_path.is_empty() && Path::new(&self.ai_model_path).is_file() {
+            return Some(PathBuf::from(&self.ai_model_path));
+        }
+        // Otherwise prefer the code-only Coder model (Q4_0 by default). The
+        // Instruct build remains optional for the chat sidebar.
+        let dir = home_dir().join(".local/share/kodemo/models");
+        let code_only = [
+            "qwen2.5-coder-0.5b-q4_0.gguf",
+            "qwen2.5-coder-0.5b-q4_k_m.gguf",
         ];
-        candidates.into_iter().find(|p| !p.as_os_str().is_empty() && p.is_file())
+        for name in code_only {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let candidates = [
+            dir.join("qwen2.5-coder-0.5b-instruct-q4_0.gguf"),
+            dir.join("qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"),
+            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-q4_0.gguf"),
+            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-q4_k_m.gguf"),
+        ];
+        candidates.into_iter().find(|p| p.is_file())
+    }
+
+    /// Every local GGUF model, for the sidebar switcher.
+    pub fn local_models(&self) -> Vec<PathBuf> {
+        let dir = home_dir().join(".local/share/kodemo/models");
+        let mut models: Vec<PathBuf> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
+            })
+            .collect();
+        models.sort();
+        models
+    }
+
+    pub fn instruct_model(&self) -> Option<PathBuf> {
+        self.local_models().into_iter().find(|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| name.contains("instruct"))
+        })
     }
 
     /// Known llama-server locations.
@@ -334,15 +391,15 @@ mod tests {
         let settings: Settings = serde_json::from_str(raw).unwrap();
         assert_eq!(settings.lang, Lang::Pt);
         assert!(!settings.ai_endpoint.is_empty());
-        assert_eq!(settings.ai_model_quant, "q4_k_m");
+        assert_eq!(settings.ai_model_quant, "q4_0");
     }
 
     #[test]
-    fn unknown_model_quant_falls_back_to_q4_k_m() {
+    fn unknown_model_quant_falls_back_to_q4_0() {
         let mut settings = Settings::default();
         settings.ai_model_quant = "q2".to_owned();
         settings.normalize();
-        assert_eq!(settings.ai_model_quant, "q4_k_m");
+        assert_eq!(settings.ai_model_quant, "q4_0");
         settings.ai_model_quant = "q4_0".to_owned();
         settings.normalize();
         assert_eq!(settings.ai_model_quant, "q4_0");

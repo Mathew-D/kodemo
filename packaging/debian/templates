@@ -29,16 +29,32 @@ Template: kodemo/ai
 Type: boolean
 Default: true
 Description: Install the local AI ghost-completion model now?
- Qwen 2.5 Coder 0.5B runs entirely on this machine and adds about 400-500 MB
- of disk space. No account, API key or telemetry is involved.
+ Kodemo bundles llama.cpp's llama-server and Qwen 2.5 Coder 0.5B (Q4_0).
+ It runs entirely on this machine and adds about 400-500 MB of disk space.
+ No account, API key or telemetry is involved.
  .
  If you skip it now, Kodemo asks again and downloads the model automatically
  the first time you enable ghost suggestions.
 
 Template: kodemo/model
 Type: select
-Choices: q4_k_m, q4_0
-Default: q4_k_m
+Choices: q4_0, q4_k_m
+Default: q4_0
 Description: Model quality:
- Q4_K_M gives the best suggestions. Q4_0 is smaller and a little faster on
- very old CPUs.
+ Q4_0 is the recommended code-only Coder model: small and fast on modest
+ machines. Q4_K_M is slightly larger but a little more accurate.
+
+Template: kodemo/instruct
+Type: boolean
+Default: false
+Description: Also install the optional Instruct chat model?
+ The AI sidebar can hold a conversation about your code with Qwen 2.5 Coder
+ Instruct. It is a separate download and can be added later in Settings.
+
+Template: kodemo/font
+Type: select
+Choices: Inter, System Mono, Space Grotesk
+Default: Inter
+Description: Interface font:
+ Choose the font used by menus, dialogs and the editor. The default Inter is
+ the most readable on small laptop screens.

@@ -8,7 +8,7 @@
 use crate::syntax::Language;
 use std::path::Path;
 
-pub fn sample_for_path(path: &Path) -> Option<&'static str> {
+pub fn sample_for_path(path: &Path) -> Option<String> {
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -20,13 +20,18 @@ pub fn sample_for_path(path: &Path) -> Option<&'static str> {
         .unwrap_or_default()
         .to_ascii_lowercase();
     if name == "dockerfile" {
-        return Some(DOCKERFILE);
+        return Some(DOCKERFILE.to_owned());
     }
     if name == "makefile" {
-        return Some(MAKEFILE);
+        return Some(MAKEFILE.to_owned());
+    }
+    if matches!(ext.as_str(), "html" | "htm" | "xhtml") {
+        return Some(html_sample(&system_language()));
+    }
+    if ext == "java" {
+        return Some(java_sample(&java_class_name(path)));
     }
     let sample = match ext.as_str() {
-        "html" | "htm" | "xhtml" => HTML,
         "css" | "scss" | "sass" | "less" => CSS,
         "js" | "mjs" | "cjs" => JAVASCRIPT,
         "jsx" => JSX,
@@ -38,7 +43,6 @@ pub fn sample_for_path(path: &Path) -> Option<&'static str> {
         "c" | "h" => C,
         "cpp" | "cc" | "cxx" | "hpp" | "hh" => CPP,
         "cs" => CSHARP,
-        "java" => JAVA,
         "kt" | "kts" => KOTLIN,
         "go" => GO,
         "rb" => RUBY,
@@ -57,15 +61,53 @@ pub fn sample_for_path(path: &Path) -> Option<&'static str> {
         _ => {
             return match Language::from_path(path) {
                 Language::Plain => None,
-                _ => Some(PLAIN),
+                _ => Some(PLAIN.to_owned()),
             }
         }
     };
-    Some(sample)
+    Some(sample.to_owned())
 }
 
-const HTML: &str = r#"<!DOCTYPE html>
-<html lang="en">
+fn system_language() -> String {
+    let locale = std::env::var("LC_ALL")
+        .or_else(|_| std::env::var("LANG"))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if locale.starts_with("pt") {
+        "pt-BR".to_owned()
+    } else if locale.starts_with("es") {
+        "es".to_owned()
+    } else if locale.starts_with("fr") {
+        "fr".to_owned()
+    } else if locale.starts_with("de") {
+        "de".to_owned()
+    } else {
+        "en".to_owned()
+    }
+}
+
+fn java_class_name(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Main");
+    let mut name: String = stem
+        .chars()
+        .map(|ch| if ch.is_alphanumeric() || ch == '_' { ch } else { '_' })
+        .collect();
+    if name.is_empty() {
+        name.push_str("Main");
+    }
+    if name.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        name.insert(0, '_');
+    }
+    name
+}
+
+fn html_sample(lang: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="{lang}">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -78,23 +120,40 @@ const HTML: &str = r#"<!DOCTYPE html>
   <script src="app.js"></script>
 </body>
 </html>
-"#;
+"#
+    )
+}
 
-const CSS: &str = r#":root {
-  --bg: #1e1e1e;
-  --fg: #f2f2f2;
-  --accent: #7aa2f7;
+fn java_sample(class: &str) -> String {
+    format!(
+        r#"public class {class} {{
+    static String greet(String name) {{
+        return "Hello, " + name + "!";
+    }}
+
+    public static void main(String[] args) {{
+        System.out.println(greet("Kodemo"));
+    }}
+}}
+"#
+    )
+}
+
+const CSS: &str = r#"/* A small starting point — change it as you like. */
+:root {
+  --surface: #0b1120;
+  --text: #e6edf7;
+  --accent: #2dd4bf;
 }
 
 body {
   margin: 0;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--text);
   font-family: system-ui, sans-serif;
-  background: var(--bg);
-  color: var(--fg);
-}
-
-h1 {
-  color: var(--accent);
 }
 "#;
 
@@ -219,17 +278,6 @@ class Program
     static void Main()
     {
         Console.WriteLine(Greet("Kodemo"));
-    }
-}
-"#;
-
-const JAVA: &str = r#"public class Main {
-    static String greet(String name) {
-        return "Hello, " + name + "!";
-    }
-
-    public static void main(String[] args) {
-        System.out.println(greet("Kodemo"));
     }
 }
 "#;

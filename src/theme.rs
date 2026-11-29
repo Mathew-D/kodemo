@@ -1225,7 +1225,44 @@ mod tests {
 }
 
 pub fn install_fonts(ctx: &egui::Context, ui_size: f32, mono_size: f32) {
+    install_fonts_with_family(ctx, ui_size, mono_size, "Inter");
+}
+
+pub fn install_fonts_with_family(
+    ctx: &egui::Context,
+    ui_size: f32,
+    mono_size: f32,
+    family: &str,
+) {
+    install_fonts_with_options(ctx, ui_size, mono_size, family, None);
+}
+
+pub fn install_fonts_with_options(
+    ctx: &egui::Context,
+    ui_size: f32,
+    mono_size: f32,
+    family: &str,
+    custom: Option<&std::path::Path>,
+) {
+    let defaults = FontDefinitions::default();
+    // Keep only the emoji fallbacks from egui's font set. Inter covers Latin
+    // diacritics; emoji need their own glyphs because Kodemo drops the heavy
+    // Ubuntu text fonts that used to supply them.
+    let emoji: Vec<(String, Arc<FontData>)> = ["NotoEmoji-Regular", "emoji-icon-font"]
+        .iter()
+        .filter_map(|name| {
+            defaults
+                .font_data
+                .get(*name)
+                .map(|data| ((*name).to_owned(), data.clone()))
+        })
+        .collect();
     let mut fonts = FontDefinitions::default();
+    fonts.font_data.clear();
+    fonts.families.clear();
+    for (name, data) in emoji {
+        fonts.font_data.insert(name, data);
+    }
     fonts.font_data.insert(
         "kodemo-ui".to_owned(),
         Arc::new(FontData::from_static(include_bytes!(
@@ -1262,16 +1299,39 @@ pub fn install_fonts(ctx: &egui::Context, ui_size: f32, mono_size: f32) {
         FontFamily::Name("kodemo-display".into()),
         vec!["kodemo-display".to_owned(), "kodemo-ui".to_owned()],
     );
-    fonts
+    let custom_font = custom.and_then(|path| std::fs::read(path).ok());
+    if let Some(bytes) = custom_font {
+        fonts
+            .font_data
+            .insert("kodemo-custom".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        fonts.families.insert(
+            FontFamily::Name("kodemo-custom".into()),
+            vec!["kodemo-custom".to_owned(), "kodemo-ui".to_owned()],
+        );
+    }
+    let ui_font = if fonts.font_data.contains_key("kodemo-custom") {
+        "kodemo-custom"
+    } else {
+        match family {
+            "System Mono" => "kodemo-mono",
+            "Space Grotesk" => "kodemo-display",
+            _ => "kodemo-ui",
+        }
+    };
+    let proportional = fonts
         .families
         .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "kodemo-ui".to_owned());
-    fonts
+        .or_default();
+    proportional.insert(0, ui_font.to_owned());
+    proportional.push("NotoEmoji-Regular".to_owned());
+    proportional.push("emoji-icon-font".to_owned());
+    let monospace = fonts
         .families
         .entry(FontFamily::Monospace)
-        .or_default()
-        .insert(0, "kodemo-mono".to_owned());
+        .or_default();
+    monospace.insert(0, "kodemo-mono".to_owned());
+    monospace.push("NotoEmoji-Regular".to_owned());
+    monospace.push("emoji-icon-font".to_owned());
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();

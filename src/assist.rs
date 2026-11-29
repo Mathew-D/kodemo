@@ -16,6 +16,9 @@ use std::collections::HashSet;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CompletionItem {
     pub text: String,
+    /// Optional label for entries whose inserted text is not what the user
+    /// typed, such as a Bootstrap snippet trigger.
+    pub label: Option<String>,
     /// Short label shown on the right side of the popup row.
     pub detail: &'static str,
     /// Language words are rendered with an accent badge; document words use a
@@ -70,6 +73,156 @@ fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_' || ch == '$' || ch == '-'
 }
 
+/// Snippet trigger immediately before the caret. Unlike a word, snippet
+/// triggers may contain `:` (for example `bs5:navbar`).
+pub fn snippet_at_cursor(text: &str, cursor: usize) -> Option<WordContext> {
+    let cursor = cursor.min(text.chars().count());
+    let byte = util::char_to_byte(text, cursor);
+    let before = &text[..byte];
+    let mut start_byte = byte;
+    for (index, ch) in before.char_indices().rev() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | ':') {
+            start_byte = index;
+        } else {
+            break;
+        }
+    }
+    let prefix = &text[start_byte..byte];
+    if !prefix.starts_with("bs5") {
+        return None;
+    }
+    Some(WordContext {
+        start: util::byte_to_char(text, start_byte),
+        prefix: prefix.to_owned(),
+    })
+}
+
+/// Text that looks like a workspace-relative path immediately before the
+/// caret. It is intentionally conservative so ordinary prose does not turn
+/// into a file picker.
+pub fn path_at_cursor(text: &str, cursor: usize) -> Option<WordContext> {
+    let cursor = cursor.min(text.chars().count());
+    let byte = util::char_to_byte(text, cursor);
+    let before = &text[..byte];
+    let mut start_byte = byte;
+    for (index, ch) in before.char_indices().rev() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '/' | '\\' | '_' | '-' | ' ') {
+            if ch == ' ' && start_byte != byte {
+                break;
+            }
+            if ch != ' ' {
+                start_byte = index;
+            }
+        } else {
+            break;
+        }
+    }
+    let prefix = &text[start_byte..byte];
+    if prefix.is_empty() || prefix.len() > 160 {
+        return None;
+    }
+    let previous = text[..start_byte].chars().next_back();
+    let contextual = matches!(previous, Some('"' | '\'' | '(' | '=' | '<' | '/' | '\\'))
+        || prefix.contains('/')
+        || prefix.contains('.')
+        || prefix.starts_with("./");
+    if !contextual {
+        return None;
+    }
+    Some(WordContext {
+        start: util::byte_to_char(text, start_byte),
+        prefix: prefix.to_owned(),
+    })
+}
+
+pub fn snippet_completions(prefix: &str, limit: usize) -> Vec<CompletionItem> {
+    let mut items = Vec::new();
+    for (trigger, body) in BOOTSTRAP_SNIPPETS {
+        if trigger.starts_with(prefix) {
+            items.push(CompletionItem {
+                text: (*body).to_owned(),
+                label: Some((*trigger).to_owned()),
+                detail: "snippet",
+                keyword: false,
+            });
+        }
+        if items.len() >= limit {
+            break;
+        }
+    }
+    items
+}
+
+const BOOTSTRAP_SNIPPETS: &[(&str, &str)] = &[
+    (
+        "bs5",
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bootstrap page</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+  <main class="container py-5">
+    <h1>Hello, Bootstrap 5!</h1>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>"##,
+    ),
+    (
+        "bs5:navbar",
+        r##"<nav class="navbar navbar-expand-lg bg-body-tertiary">
+  <div class="container">
+    <a class="navbar-brand" href="#">Brand</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNav" aria-controls="mainNav" aria-expanded="false" aria-label="Toggle navigation">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="mainNav">
+      <ul class="navbar-nav ms-auto">
+        <li class="nav-item"><a class="nav-link active" href="#">Home</a></li>
+        <li class="nav-item"><a class="nav-link" href="#">About</a></li>
+      </ul>
+    </div>
+  </div>
+</nav>"##,
+    ),
+    (
+        "bs5:card",
+        r##"<div class="card" style="width: 18rem;">
+  <div class="card-body">
+    <h5 class="card-title">Card title</h5>
+    <p class="card-text">A short description for this card.</p>
+    <a href="#" class="btn btn-primary">Open</a>
+  </div>
+</div>"##,
+    ),
+    (
+        "bs5:form",
+        r##"<form>
+  <div class="mb-3">
+    <label for="email" class="form-label">Email</label>
+    <input type="email" class="form-control" id="email" placeholder="name@example.com">
+  </div>
+  <button type="submit" class="btn btn-primary">Submit</button>
+</form>"##,
+    ),
+    (
+        "bs5:modal",
+        r##"<div class="modal fade" id="exampleModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header"><h1 class="modal-title fs-5">Title</h1><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">Content</div>
+      <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button></div>
+    </div>
+  </div>
+</div>"##,
+    ),
+];
+
 pub fn completions(
     language: Language,
     prefix: &str,
@@ -120,6 +273,7 @@ pub fn completions(
             word.chars().count(),
             CompletionItem {
                 text: word.to_owned(),
+                label: None,
                 detail: "document",
                 keyword: false,
             },
@@ -148,6 +302,7 @@ pub fn completions(
                 word.chars().count(),
                 CompletionItem {
                     text: (*word).to_owned(),
+                    label: None,
                     detail: "keyword",
                     keyword: true,
                 },
@@ -174,6 +329,7 @@ pub fn completions(
                 0,
                 CompletionItem {
                     text: (*command).to_owned(),
+                    label: None,
                     detail: "command",
                     keyword: false,
                 },
@@ -1105,18 +1261,6 @@ fn lexicon_slices(language: Language) -> &'static [&'static [&'static str]] {
     }
 }
 
-/// Every built-in language word, used to seed the spell checker.
-pub fn all_language_words() -> impl Iterator<Item = &'static str> {
-    [
-        COMMON, HTML_TAGS, HTML_ATTRS, CSS, JAVASCRIPT, TYPESCRIPT, PYTHON, PHP, JAVA, RUST, C,
-        CPP, GO, SQL, SHELL, JSON, MARKDOWN, TOML, YAML, CSHARP, KOTLIN, LUA, SWIFT, RUBY, DART,
-        SCALA, R_LANG, PERL, ELIXIR, HASKELL, ZIG, NIM, JULIA, POWERSHELL, ASSEMBLY, SOLIDITY,
-        OBJECTIVE_C, GROOVY,
-    ]
-    .into_iter()
-    .flat_map(|group| group.iter().copied())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1145,6 +1289,21 @@ mod tests {
         let texts: Vec<_> = items.iter().map(|item| item.text.as_str()).collect();
         assert!(texts.contains(&"card"));
         assert!(texts.contains(&"canvas"));
+    }
+
+    #[test]
+    fn bootstrap_trigger_offers_the_full_page_and_readable_labels() {
+        let items = snippet_completions("bs5", 8);
+        assert_eq!(items.first().and_then(|item| item.label.as_deref()), Some("bs5"));
+        assert!(items.iter().any(|item| item.label.as_deref() == Some("bs5:navbar")));
+        assert!(items
+            .iter()
+            .all(|item| item.text.contains("<!DOCTYPE html>") || item.text.starts_with('<')));
+        let narrowed = snippet_completions("bs5:", 8);
+        assert!(narrowed.len() >= 4);
+        assert!(narrowed
+            .iter()
+            .all(|item| item.label.as_deref().is_some_and(|label| label.starts_with("bs5:"))));
     }
 
     #[test]

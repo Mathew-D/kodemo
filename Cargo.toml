@@ -16,9 +16,15 @@ path = "src/main.rs"
 name = "kodemo-webview"
 path = "src/bin/kodemo_webview.rs"
 
+[patch.crates-io]
+# egui-winit 0.31.1 treats an empty X11 pre-edit as "IME disabled", which
+# discards the following composed character (é, ç, ü…). This local copy carries
+# the upstream fix plus a guard for commits that arrive without a pre-edit, so
+# the editor accepts dead-key input.
+egui-winit = { path = "vendor/egui-winit" }
+
 [dependencies]
 eframe = { version = "=0.31.1", default-features = false, features = [
-    "default_fonts",
     "glow",
     "x11",
 ] }

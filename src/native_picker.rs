@@ -23,17 +23,24 @@ try:
     Gtk.init_check()
 except Exception:
     pass
-folder = sys.argv[1] == "folder"
+kind = sys.argv[1]
 title = sys.argv[2]
 start = sys.argv[3] if len(sys.argv) > 3 else ""
-action = Gtk.FileChooserAction.SELECT_FOLDER if folder else Gtk.FileChooserAction.OPEN
+action = {
+    "folder": Gtk.FileChooserAction.SELECT_FOLDER,
+    "save": Gtk.FileChooserAction.SAVE,
+}.get(kind, Gtk.FileChooserAction.OPEN)
 dialog = Gtk.FileChooserDialog(title=title, parent=None, action=action)
+accept = "Salvar" if kind == "save" and title.lower().startswith("salvar") else ("Save" if kind == "save" else ("Abrir" if title.lower().startswith("abrir") else "Open"))
 dialog.add_buttons(
-    "Cancelar" if title.lower().startswith("abrir") else "Cancel",
+    "Cancelar" if title.lower().startswith(("abrir", "salvar", "criar")) else "Cancel",
     Gtk.ResponseType.CANCEL,
-    "Abrir" if title.lower().startswith("abrir") else "Open",
+    accept,
     Gtk.ResponseType.ACCEPT,
 )
+if kind == "save":
+    dialog.set_do_overwrite_confirmation(True)
+    dialog.set_current_name("untitled.txt")
 dialog.set_default_size(1080, 680)
 dialog.set_position(Gtk.WindowPosition.CENTER)
 # The IDE does not expose a GTK window to use as a transient parent, so keep
@@ -56,6 +63,8 @@ if response == Gtk.ResponseType.ACCEPT:
 pub enum NativePickMode {
     OpenFile,
     OpenFolder,
+    SaveFile,
+    NewFolder,
 }
 
 impl NativePickMode {
@@ -63,10 +72,9 @@ impl NativePickMode {
         match mode {
             PickerMode::OpenFile => Some(Self::OpenFile),
             PickerMode::OpenFolder => Some(Self::OpenFolder),
-            PickerMode::SaveFile => None,
+            PickerMode::SaveFile => Some(Self::SaveFile),
         }
     }
-
 }
 
 #[derive(Default)]
@@ -161,7 +169,8 @@ fn gtk_available() -> bool {
 fn run_gtk(mode: NativePickMode, start: Option<&std::path::Path>, title: &str) -> Option<PathBuf> {
     let action = match mode {
         NativePickMode::OpenFile => "file",
-        NativePickMode::OpenFolder => "folder",
+        NativePickMode::OpenFolder | NativePickMode::NewFolder => "folder",
+        NativePickMode::SaveFile => "save",
     };
     let output = Command::new("python3")
         .arg("-c")
@@ -188,8 +197,14 @@ fn run_gtk(mode: NativePickMode, start: Option<&std::path::Path>, title: &str) -
 fn run_zenity(mode: NativePickMode, start: Option<&std::path::Path>, title: &str) -> Option<PathBuf> {
     let mut command = Command::new("zenity");
     command.arg("--file-selection").arg(format!("--title={title}"));
-    if mode == NativePickMode::OpenFolder {
-        command.arg("--directory");
+    match mode {
+        NativePickMode::OpenFolder | NativePickMode::NewFolder => {
+            command.arg("--directory");
+        }
+        NativePickMode::SaveFile => {
+            command.arg("--save").arg("--confirm-overwrite");
+        }
+        NativePickMode::OpenFile => {}
     }
     if let Some(start) = start {
         command.arg(format!("--filename={}/", start.display()));

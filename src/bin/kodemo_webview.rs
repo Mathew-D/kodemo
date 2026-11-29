@@ -6,8 +6,9 @@
 
 use libc::{c_char, c_int, c_ulong, c_void};
 use std::ffi::CString;
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::ptr;
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 
 #[cfg(target_os = "linux")]
 fn main() {
@@ -38,22 +39,23 @@ fn run() -> Result<(), String> {
     let height: c_int = args[5].parse().unwrap_or(480);
     let url = CString::new(args[6].clone()).map_err(|_| "URL contains NUL".to_owned())?;
 
+    // Hardware mode lets WebKit use its accelerated compositor. Software mode
+    // explicitly disables DMABUF/compositing so old Mesa drivers stay stable.
     if std::env::var("KODEMO_SOFTWARE").ok().as_deref() == Some("1") {
         unsafe {
             std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
             std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
         }
-    } else {
-        // Legacy Intel GPUs are much happier with WebKit's non-composited path.
-        // Page content still renders through WebKit's own rasterizer.
-        unsafe {
-            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
-        }
     }
 
     unsafe {
         let gtk_name = CString::new("libgtk-3.so.0").unwrap();
+        let glib_name = CString::new("libglib-2.0.so.0").unwrap();
+        let glib_lib = libc::dlopen(glib_name.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL);
+        if glib_lib.is_null() {
+            return Err(format!("could not load libglib-2.0: {}", dl_error()));
+        }
         let webkit_name = CString::new("libwebkit2gtk-4.1.so.0").unwrap();
         let gtk_lib = libc::dlopen(gtk_name.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL);
         if gtk_lib.is_null() {
@@ -101,6 +103,18 @@ fn run() -> Result<(), String> {
             load(webkit_lib, "webkit_web_view_new")?;
         let webkit_web_view_load_uri: unsafe extern "C" fn(*mut c_void, *const c_char) =
             load(webkit_lib, "webkit_web_view_load_uri")?;
+        let webkit_web_view_run_javascript: unsafe extern "C" fn(
+            *mut c_void,
+            *const c_char,
+            *mut c_void,
+            *mut c_void,
+            *mut c_void,
+        ) = load(webkit_lib, "webkit_web_view_run_javascript")?;
+        let g_timeout_add: unsafe extern "C" fn(
+            u32,
+            unsafe extern "C" fn(*mut c_void) -> c_int,
+            *mut c_void,
+        ) -> u32 = load(glib_lib, "g_timeout_add")?;
 
         let argv0 = CString::new(args[0].clone()).unwrap();
         let mut argv_ptrs: Vec<*mut c_char> =
@@ -152,6 +166,67 @@ fn run() -> Result<(), String> {
         gtk_widget_show_all(window);
         gtk_widget_grab_focus(webview);
         webkit_web_view_load_uri(webview, url.as_ptr());
+
+        // Mouse-wheel scrolling is forwarded by Kodemo over stdin. GTK timeout
+        // callbacks run the JS on the main thread, which is the only safe place
+        // to call WebKit.
+        static WEBVIEW: AtomicUsize = AtomicUsize::new(0);
+        static SCROLL: AtomicI32 = AtomicI32::new(0);
+        static SCROLL_X: AtomicI32 = AtomicI32::new(-1);
+        static SCROLL_Y: AtomicI32 = AtomicI32::new(-1);
+        static RUN_JS: AtomicUsize = AtomicUsize::new(0);
+        WEBVIEW.store(webview as usize, Ordering::Relaxed);
+        RUN_JS.store(webkit_web_view_run_javascript as usize, Ordering::Relaxed);
+        unsafe extern "C" fn apply_scroll(_data: *mut c_void) -> c_int {
+            let dy = SCROLL.swap(0, Ordering::Relaxed);
+            let x = SCROLL_X.swap(-1, Ordering::Relaxed);
+            let y = SCROLL_Y.swap(-1, Ordering::Relaxed);
+            let view = WEBVIEW.load(Ordering::Relaxed) as *mut c_void;
+            if dy != 0 && !view.is_null() {
+                // Find the nearest vertical scroller under the pointer. This
+                // keeps documentation panes, code blocks and sidebars usable
+                // instead of always moving the outer document.
+                let script = format!(
+                    "(function(){{var dy={dy},x={x},y={y},el=(x>=0&&y>=0)?document.elementFromPoint(x,y):null;\
+                     while(el){{var s=getComputedStyle(el);if(el.scrollHeight>el.clientHeight+1&&(s.overflowY==='auto'||s.overflowY==='scroll'||s.overflowY==='overlay')){{el.scrollBy(0,dy);return;}}el=el.parentElement;}}\
+                     window.scrollBy(0,dy);}})();"
+                );
+                if let Ok(script) = CString::new(script) {
+                    // Signature: webview, script, cancellable, callback, user_data
+                    let loader: unsafe extern "C" fn(
+                        *mut c_void,
+                        *const c_char,
+                        *mut c_void,
+                        *mut c_void,
+                        *mut c_void,
+                    ) = std::mem::transmute(RUN_JS.load(Ordering::Relaxed));
+                    loader(view, script.as_ptr(), ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
+                }
+            }
+            1
+        }
+        g_timeout_add(16, apply_scroll, ptr::null_mut());
+        std::thread::spawn(move || {
+            let stdin = std::io::stdin();
+            for line in stdin.lock().lines().map_while(Result::ok) {
+                if let Some(value) = line.trim().strip_prefix("scroll ") {
+                    let mut parts = value.split_whitespace();
+                    if let Some(dy) = parts.next().and_then(|part| part.parse::<i32>().ok()) {
+                        SCROLL.fetch_add(dy, Ordering::Relaxed);
+                        if let (Some(x), Some(y)) = (
+                            parts.next().and_then(|part| part.parse::<i32>().ok()),
+                            parts.next().and_then(|part| part.parse::<i32>().ok()),
+                        ) {
+                            SCROLL_X.store(x, Ordering::Relaxed);
+                            SCROLL_Y.store(y, Ordering::Relaxed);
+                        }
+                    }
+                } else if line.trim() == "focus" {
+                    // Focus is handled by the GTK window; keep the protocol
+                    // forward-compatible.
+                }
+            }
+        });
 
         println!("KODEMO_WEBVIEW_XID {xid}");
         let _ = std::io::stdout().flush();

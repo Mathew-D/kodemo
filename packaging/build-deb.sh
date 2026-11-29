@@ -51,7 +51,6 @@ install -m 0644 packaging/debian/kodemo.desktop "$STAGE/usr/share/applications/k
 install -m 0644 packaging/icons/kodemo-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/kodemo.png"
 install -m 0644 packaging/icons/kodemo-512.png "$STAGE/usr/share/icons/hicolor/512x512/apps/kodemo.png"
 install -m 0644 assets/kodemi-jump.png "$STAGE/usr/share/kodemo/kodemi-jump.png"
-install -m 0644 assets/dict/pt_BR-LICENSE.txt "$STAGE/usr/share/kodemo/pt_BR-LICENSE.txt"
 
 # Bundle llama.cpp when the build machine has it (the same place Kodemo's
 # installer and release notes use). Without it the AI option stays disabled.
@@ -60,7 +59,32 @@ if [ -x "$LLAMA_DIR/llama-server" ]; then
     echo "Bundling llama.cpp from $LLAMA_DIR"
     cp -a "$LLAMA_DIR" "$STAGE/usr/lib/kodemo/llama"
 else
-    echo "warning: llama.cpp not found in $LLAMA_DIR; the package will not include the local AI server."
+    # Fetch the official CPU build so a fresh .deb can offer local AI without
+    # asking the user to compile llama.cpp.
+    echo "llama.cpp not found locally; fetching the official Ubuntu build…"
+    ARCHIVE="ubuntu-x64.tar.gz"
+    [ "$WANT_ARCH" = "arm64" ] && ARCHIVE="ubuntu-arm64.tar.gz"
+    ASSET_URL="$(curl -fsSL --max-time 25 \
+        'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=4' \
+        | grep -o '"browser_download_url": "[^"]*"' \
+        | sed -e 's/.*"\(https[^"]*\)"/\1/' \
+        | grep "$ARCHIVE" | head -1)"
+    if [ -n "$ASSET_URL" ]; then
+        TMP_LLAMA="$ROOT/target/llama-download"
+        rm -rf "$TMP_LLAMA"
+        mkdir -p "$TMP_LLAMA"
+        if curl -fL --retry 2 --connect-timeout 20 "$ASSET_URL" \
+            | tar -xz -C "$TMP_LLAMA"; then
+            SERVER="$(find "$TMP_LLAMA" -type f -name llama-server | head -1)"
+            if [ -n "$SERVER" ]; then
+                mkdir -p "$STAGE/usr/lib/kodemo/llama"
+                cp -a "$(dirname "$SERVER")/." "$STAGE/usr/lib/kodemo/llama/"
+                echo "Bundled llama.cpp from $ASSET_URL"
+            fi
+        fi
+    else
+        echo "warning: could not find a llama.cpp Ubuntu build; local AI will need a manual llama-server."
+    fi
 fi
 
 cat > "$STAGE/usr/share/doc/kodemo/copyright" <<'EOF'
@@ -71,7 +95,6 @@ Bundled assets:
   Inter, JetBrains Mono ............ SIL Open Font License 1.1
   Space Grotesk .................... SIL Open Font License 1.1
   Phosphor Icons ................... MIT
-  Portuguese word list ............. MPL-2.0 (see pt_BR-LICENSE.txt)
   llama.cpp (optional) ............. MIT
 EOF
 cp LICENSE-MIT LICENSE-APACHE "$STAGE/usr/share/doc/kodemo/"

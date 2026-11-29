@@ -75,6 +75,7 @@ enum AiEvent {
     ServerFailed(String),
     ModelDownloaded(Result<PathBuf, String>),
     Completion { seq: u64, result: Result<String, String> },
+    Chat { seq: u64, result: Result<String, String> },
 }
 
 pub struct AiEngine {
@@ -104,6 +105,10 @@ pub struct AiEngine {
     /// How many suggestions in a row the user accepted. Each step asks the
     /// model for a longer block, so accepting one line invites the next few.
     boost: u8,
+    chat_pending: Option<u64>,
+    chat_result: Option<Result<String, String>>,
+    review_result: Option<Result<String, String>>,
+    review_pending: bool,
 }
 
 impl Drop for AiEngine {
@@ -139,6 +144,10 @@ impl AiEngine {
             download_result: None,
             last_activity: Instant::now(),
             boost: 0,
+            chat_pending: None,
+            chat_result: None,
+            review_result: None,
+            review_pending: false,
         };
         engine.configure(settings);
         engine
@@ -328,6 +337,47 @@ impl AiEngine {
             });
     }
 
+    /// One-shot chat/review request on the local endpoint. The Instruct model
+    /// is recommended; the code-only model still answers simple questions.
+    pub fn request_chat(&mut self, prompt: String, max_tokens: usize) -> bool {
+        if !self.enabled || self.status.is_busy() {
+            return false;
+        }
+        self.chat_result = None;
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(1).max(1);
+        self.chat_pending = Some(seq);
+        let endpoint = self.endpoint.clone();
+        let model = self.model.clone();
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new()
+            .name("kodemo-ai-chat".to_owned())
+            .spawn(move || {
+                let result = completion_request(&endpoint, &model, &prompt, max_tokens, true, true);
+                let _ = tx.send(AiEvent::Chat { seq, result });
+            });
+        true
+    }
+
+    /// Ask for a code review; the response is surfaced as diagnostics instead
+    /// of as a chat bubble.
+    pub fn request_review(&mut self, prompt: String, max_tokens: usize) -> bool {
+        if self.request_chat(prompt, max_tokens) {
+            self.review_pending = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn take_chat(&mut self) -> Option<Result<String, String>> {
+        self.chat_result.take()
+    }
+
+    pub fn take_review(&mut self) -> Option<Result<String, String>> {
+        self.review_result.take()
+    }
+
     pub fn invalidate(&mut self) {
         self.suggestion = None;
         self.pending_seq = None;
@@ -345,6 +395,13 @@ impl AiEngine {
     /// Plain typing means the user wants a fresh, short hint again.
     pub fn reset_boost(&mut self) {
         self.boost = 0;
+    }
+
+    /// A slow response gets one wider attempt. More context and a larger
+    /// token budget use the otherwise idle local CPU instead of returning a
+    /// useless short guess.
+    pub fn urgency(&mut self) {
+        self.boost = self.boost.max(1);
     }
 
     fn context_lines(&self) -> usize {
@@ -380,6 +437,18 @@ impl AiEngine {
                         });
                     }
                     self.download_result = Some(result);
+                    self.last_activity = Instant::now();
+                }
+                Ok(AiEvent::Chat { seq, result }) => {
+                    if self.chat_pending == Some(seq) || self.chat_pending.is_none() {
+                        self.chat_pending = None;
+                        if self.review_pending {
+                            self.review_result = Some(result);
+                        } else {
+                            self.chat_result = Some(result);
+                        }
+                        self.review_pending = false;
+                    }
                     self.last_activity = Instant::now();
                 }
                 Ok(AiEvent::Completion { seq, result }) => {
@@ -493,7 +562,7 @@ impl AiEngine {
             .name("kodemo-ai-request".to_owned())
             .spawn(move || {
                 let result =
-                    completion_request(&endpoint, &model, &prompt, max_tokens, multi_line);
+                    completion_request(&endpoint, &model, &prompt, max_tokens, multi_line, false);
                 let _ = tx.send(AiEvent::Completion { seq, result });
             });
     }
@@ -716,6 +785,7 @@ fn completion_request(
     prompt: &str,
     max_tokens: usize,
     multi_line: bool,
+    chat: bool,
 ) -> Result<String, String> {
     let target = Endpoint::parse(endpoint)?;
     // A single-line hint stops at the newline. A boosted request lets the
@@ -732,6 +802,8 @@ fn completion_request(
             "<|file_sep|>",
         ]
     };
+    let temperature = if chat { 0.65 } else { 0.06 };
+    let repeat_penalty = if chat { 1.08 } else { 1.02 };
     let body = if target.path.contains("api/generate") {
         json!({
             "model": model,
@@ -740,11 +812,11 @@ fn completion_request(
             "stream": false,
             "options": {
                 "num_predict": max_tokens,
-                "temperature": 0.06,
+                "temperature": temperature,
                 "top_p": 0.9,
                 "top_k": 20,
                 "min_p": 0.02,
-                "repeat_penalty": 1.02,
+                "repeat_penalty": repeat_penalty,
                 "stop": stops
             }
         })
@@ -753,7 +825,7 @@ fn completion_request(
             "model": model,
             "prompt": prompt,
             "max_tokens": max_tokens,
-            "temperature": 0.06,
+            "temperature": temperature,
             "top_p": 0.9,
             "stream": false,
             "stop": stops
@@ -762,11 +834,11 @@ fn completion_request(
         json!({
             "prompt": prompt,
             "n_predict": max_tokens,
-            "temperature": 0.06,
+            "temperature": temperature,
             "top_p": 0.9,
             "top_k": 20,
             "min_p": 0.02,
-            "repeat_penalty": 1.02,
+            "repeat_penalty": repeat_penalty,
             "cache_prompt": true,
             "stream": false,
             "stop": stops
@@ -875,7 +947,16 @@ fn sanitize(raw: &str, max_lines: usize) -> Option<String> {
         if kept.is_empty() && trimmed.is_empty() {
             continue;
         }
-        kept.push(line.trim_end_matches([' ', '\t']).to_owned());
+        // Small models sometimes loop on the same line. A repeated adjacent
+        // line is never useful in a completion.
+        let line = line.trim_end_matches([' ', '\t']);
+        if kept.last().is_some_and(|previous| previous.trim() == trimmed && !trimmed.is_empty()) {
+            continue;
+        }
+        if trimmed.starts_with("Here is") || trimmed.starts_with("Sure,") {
+            continue;
+        }
+        kept.push(line.to_owned());
         if kept.len() >= max_lines.max(1) {
             break;
         }
@@ -986,6 +1067,47 @@ fn decode_chunked(mut body: &[u8]) -> Vec<u8> {
 /// Shared by the in-app downloader and `kodemo --download-model`.
 pub fn download_model_blocking(quant: &str) -> Result<PathBuf, String> {
     let quant = if quant == "q4_0" { "q4_0" } else { "q4_k_m" };
+    // Code-only Coder base model: better FIM completions than Instruct and
+    // exactly what ghost text is meant to use.
+    let name = format!("qwen2.5-coder-0.5b-{quant}.gguf");
+    let dir = home_dir().join(".local/share/kodemo/models");
+    let target = dir.join(&name);
+    if fs::metadata(&target).map(|m| m.len()).unwrap_or(0) > 100_000_000 {
+        return Ok(target);
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not create the model folder: {e}"))?;
+    let url = format!(
+        "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-GGUF/resolve/main/{name}"
+    );
+    let partial = target.with_extension("gguf.part");
+    let status = Command::new("curl")
+        .args([
+            "-fL",
+            "--retry",
+            "2",
+            "--connect-timeout",
+            "20",
+            "-o",
+        ])
+        .arg(&partial)
+        .arg(&url)
+        .status()
+        .map_err(|e| format!("curl is required to download the model: {e}"))?;
+    if !status.success() {
+        let _ = fs::remove_file(&partial);
+        return Err(format!("Model download failed ({status})."));
+    }
+    if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) < 100_000_000 {
+        let _ = fs::remove_file(&partial);
+        return Err("The downloaded model file is incomplete.".to_owned());
+    }
+    fs::rename(&partial, &target).map_err(|e| format!("Could not move the model into place: {e}"))?;
+    Ok(target)
+}
+
+/// Optional chat model, offered by the installer and Settings.
+pub fn download_instruct_model_blocking(quant: &str) -> Result<PathBuf, String> {
+    let quant = if quant == "q4_0" { "q4_0" } else { "q4_k_m" };
     let name = format!("qwen2.5-coder-0.5b-instruct-{quant}.gguf");
     let dir = home_dir().join(".local/share/kodemo/models");
     let target = dir.join(&name);
@@ -998,14 +1120,7 @@ pub fn download_model_blocking(quant: &str) -> Result<PathBuf, String> {
     );
     let partial = target.with_extension("gguf.part");
     let status = Command::new("curl")
-        .args([
-            "-fL",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "20",
-            "-o",
-        ])
+        .args(["-fL", "--retry", "2", "--connect-timeout", "20", "-o"])
         .arg(&partial)
         .arg(&url)
         .status()

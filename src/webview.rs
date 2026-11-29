@@ -3,12 +3,12 @@ use crate::util::child_window_id;
 use eframe::egui::Rect;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const XID_PREFIX: &str = "KODEMO_WEBVIEW_XID";
 
@@ -48,11 +48,14 @@ pub enum PreviewStatus {
 
 pub struct PreviewWebView {
     child: Option<Child>,
+    input: Option<ChildStdin>,
     reader: Option<Receiver<Result<u64, String>>>,
     xid: Option<u64>,
     display: Option<DisplayHandle>,
     last_geometry: Option<(i32, i32, u32, u32)>,
     mapped: bool,
+    scroll_selected: bool,
+    scroll_refresh_at: Option<Instant>,
     pub url: String,
     pub software: bool,
     pub status: PreviewStatus,
@@ -65,11 +68,14 @@ impl Default for PreviewWebView {
     fn default() -> Self {
         Self {
             child: None,
+            input: None,
             reader: None,
             xid: None,
             display: None,
             last_geometry: None,
             mapped: false,
+            scroll_selected: false,
+            scroll_refresh_at: None,
             url: String::new(),
             software: false,
             status: PreviewStatus::Idle,
@@ -81,19 +87,47 @@ impl Default for PreviewWebView {
 }
 
 impl PreviewWebView {
+    /// Forward a wheel delta at a point inside the page so nested scrollable
+    /// panels scroll under the pointer instead of always moving the window.
+    pub fn scroll_at(&mut self, dy: f32, x: f32, y: f32) {
+        if let Some(input) = self.input.as_mut() {
+            let _ = writeln!(
+                input,
+                "scroll {} {} {}",
+                (dy * 2.0).round() as i32,
+                x.round() as i32,
+                y.round() as i32
+            );
+            let _ = input.flush();
+        }
+    }
+
+    /// X11 wheel forwarding owns the wheel while the embedded child is alive;
+    /// sending the egui delta as well would scroll the page twice.
+    pub fn handles_x11_scroll(&self) -> bool {
+        self.xid.is_some() && self.display.is_some()
+    }
+
     pub fn reload(&mut self) {
         self.stop();
         self.failed_url = None;
         self.status = PreviewStatus::Idle;
     }
 
+    pub fn is_active(&self) -> bool {
+        self.child.is_some()
+    }
+
     pub fn stop(&mut self) {
+        self.input = None;
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
         self.reader = None;
         self.xid = None;
+        self.scroll_selected = false;
+        self.scroll_refresh_at = None;
         self.last_geometry = None;
         if self.mapped {
             self.mapped = false;
@@ -191,6 +225,24 @@ impl PreviewWebView {
             }
             return;
         };
+        // X11 event masks are per client. WebKit creates nested child windows
+        // for its renderer, so selecting only the top window silently misses
+        // wheels over the page. Re-select the live tree periodically because
+        // WebKit creates those children after the first map.
+        let now = Instant::now();
+        if self
+            .scroll_refresh_at
+            .is_none_or(|last| now.duration_since(last) > Duration::from_millis(900))
+        {
+            if let Some(display) = self.display.as_ref() {
+                unsafe {
+                    select_wheel_tree(&display.xlib, display.display, xid, 0);
+                }
+                self.scroll_selected = true;
+            }
+            self.scroll_refresh_at = Some(now);
+        }
+        self.forward_x11_scroll();
         let Some(display) = self.display.as_ref() else {
             return;
         };
@@ -215,6 +267,31 @@ impl PreviewWebView {
         }
         if self.status == PreviewStatus::Starting {
             self.status = PreviewStatus::Ready;
+        }
+    }
+
+    fn forward_x11_scroll(&mut self) {
+        let Some(display) = self.display.as_ref() else {
+            return;
+        };
+        let mut events = Vec::new();
+        unsafe {
+            while (display.xlib.XPending)(display.display) > 0 {
+                let mut event: x11_dl::xlib::XEvent = std::mem::zeroed();
+                (display.xlib.XNextEvent)(display.display, &mut event);
+                if event.type_ != x11_dl::xlib::ButtonPress {
+                    continue;
+                }
+                let button = event.button.button;
+                if button == x11_dl::xlib::Button4 {
+                    events.push((-60.0, event.button.x as f32, event.button.y as f32));
+                } else if button == x11_dl::xlib::Button5 {
+                    events.push((60.0, event.button.x as f32, event.button.y as f32));
+                }
+            }
+        }
+        for (delta, x, y) in events {
+            self.scroll_at(delta, x, y);
         }
     }
 
@@ -288,12 +365,13 @@ impl PreviewWebView {
             .arg(h.to_string())
             .arg(url)
             .env("KODEMO_SOFTWARE", if self.software { "1" } else { "0" })
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::from(log_err));
         let mut child = command
             .spawn()
             .map_err(|e| format!("could not launch {}: {e}", helper.display()))?;
+        self.input = child.stdin.take();
         let stdout = child
             .stdout
             .take()
@@ -328,6 +406,43 @@ impl PreviewWebView {
         self.reader = Some(rx);
         self.status = PreviewStatus::Starting;
         Ok(())
+    }
+}
+
+/// Select wheel events on a window and all of its current children. WebKit's
+/// web process owns nested windows; without this the parent never sees the
+/// wheel when the pointer is over rendered content.
+unsafe fn select_wheel_tree(
+    xlib: &x11_dl::xlib::Xlib,
+    display: *mut x11_dl::xlib::Display,
+    window: x11_dl::xlib::Window,
+    depth: u8,
+) {
+    (xlib.XSelectInput)(display, window, x11_dl::xlib::ButtonPressMask);
+    if depth >= 8 {
+        return;
+    }
+    let mut root: x11_dl::xlib::Window = 0;
+    let mut parent: x11_dl::xlib::Window = 0;
+    let mut children: *mut x11_dl::xlib::Window = std::ptr::null_mut();
+    let mut count: std::os::raw::c_uint = 0;
+    if (xlib.XQueryTree)(
+        display,
+        window,
+        &mut root,
+        &mut parent,
+        &mut children,
+        &mut count,
+    ) != 0
+        && !children.is_null()
+    {
+        for index in 0..count as usize {
+            let child = *children.add(index);
+            if child != 0 {
+                select_wheel_tree(xlib, display, child, depth + 1);
+            }
+        }
+        (xlib.XFree)(children.cast());
     }
 }
 

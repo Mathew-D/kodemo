@@ -6,6 +6,7 @@
 //! IDE instead of a crash dialog.
 
 mod ai;
+mod ai_plan;
 mod app;
 mod assist;
 mod explorer;
@@ -13,12 +14,14 @@ mod file_picker;
 mod fs_util;
 mod i18n;
 mod icons;
+mod installer;
 mod native_picker;
 mod preview;
 mod preview_server;
 mod run;
 mod settings;
-mod spell;
+mod setup_gui;
+mod sound;
 mod syntax;
 mod system;
 mod templates;
@@ -34,7 +37,35 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
+    // Return freed pages eagerly instead of keeping them in the process heap.
+    std::env::set_var("MALLOC_TRIM_THRESHOLD_", "65536");
+    std::env::set_var("MALLOC_MMAP_THRESHOLD_", "131072");
+    // Keep glibc's per-thread arenas small; a desktop UI creates many short
+    // lived worker threads and otherwise retains tens of megabytes of freed
+    // heap in per-arena pools.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::mallopt(-8, 1); // M_ARENA_MAX = 1
+        libc::mallopt(-1, 65536); // M_TRIM_THRESHOLD = 64 KiB
+        libc::mallopt(-3, 131072); // M_MMAP_THRESHOLD = 128 KiB
+    }
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_help();
+        return;
+    }
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("Kodemo {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.iter().any(|arg| arg == "--setup") {
+        if args.iter().any(|arg| arg == "--tui") || std::env::var_os("DISPLAY").is_none() {
+            setup_tui();
+        } else {
+            setup_gui::run();
+        }
+        return;
+    }
     let mut settings = Settings::load();
     settings.normalize();
     if let Some(path) = args
@@ -50,7 +81,7 @@ fn main() {
         return;
     }
     if let Some(index) = args.iter().position(|arg| arg == "--download-model") {
-        let quant = args.get(index + 1).map(String::as_str).unwrap_or("q4_k_m");
+        let quant = args.get(index + 1).map(String::as_str).unwrap_or("q4_0");
         match ai::download_model_blocking(quant) {
             Ok(path) => println!("Kodemo: model installed at {}", path.display()),
             Err(err) => {
@@ -60,8 +91,30 @@ fn main() {
         }
         return;
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--download-instruct") {
+        let quant = args.get(index + 1).map(String::as_str).unwrap_or("q4_0");
+        match ai::download_instruct_model_blocking(quant) {
+            Ok(path) => println!("Kodemo: model installed at {}", path.display()),
+            Err(err) => {
+                eprintln!("Kodemo: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     if args.iter().any(|arg| arg == "--setup-done") {
-        run_setup_done();
+        sound::preload();
+        setup_gui::run_done();
+        return;
+    }
+    if !settings.setup_complete
+        && std::env::var_os("DISPLAY").is_some()
+        && !args.iter().any(|arg| arg == "--no-setup")
+    {
+        if args.iter().any(|arg| arg == "--software") {
+            std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
+        }
+        setup_gui::run();
         return;
     }
     let forced_software = args.iter().any(|arg| arg == "--software");
@@ -73,6 +126,7 @@ fn main() {
     if software {
         std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
     }
+    sound::preload();
 
     // Pick a window that fits even when the window manager declines to
     // maximize the window (Xfce on small screens is known to do that).
@@ -84,6 +138,9 @@ fn main() {
         .with_app_id("kodemo")
         .with_inner_size([initial_width, initial_height])
         .with_min_inner_size([760.0, 480.0]);
+    if settings.custom_titlebar {
+        viewport = viewport.with_decorations(false);
+    }
     if let Some(icon) = window_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -101,6 +158,29 @@ fn main() {
         ..Default::default()
     };
 
+    let panic_message = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let panic_for_hook = panic_message.clone();
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        crate::sound::play(crate::sound::Sound::Crash);
+        let message = format!("{info}");
+        if let Ok(mut slot) = panic_for_hook.lock() {
+            *slot = message.clone();
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            let dir = std::path::PathBuf::from(home).join(".cache/kodemo");
+            let _ = std::fs::create_dir_all(&dir);
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join("crash.log"))
+            {
+                use std::io::Write;
+                let _ = writeln!(file, "---\n{message}");
+            }
+        }
+        default_hook(info);
+    }));
     let app_settings = settings.clone();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eframe::run_native(
@@ -122,15 +202,90 @@ fn main() {
                 "Kodemo: could not start. Try running with `--software` or installing a Mesa \
                  software renderer (libgl1-mesa-dri)."
             );
+            run_error_window(&format!(
+                "Kodemo could not open its window.\n\n{reason}\n\nTry `kodemo --software`, or install libgl1-mesa-dri."
+            ));
             std::process::exit(1);
         }
         Err(_) => {
             // A panic in application code is not a rendering failure. Restarting
             // in software mode would only hide it and could lose unsaved work.
-            eprintln!("Kodemo: unexpected panic; exiting.");
+            let message = panic_message
+                .lock()
+                .map(|value| value.clone())
+                .unwrap_or_default();
+            eprintln!("Kodemo: unexpected panic; exiting.\n{message}");
+            run_error_window(&format!(
+                "Kodemo stopped unexpectedly.\n\n{message}\n\nThe full log is in ~/.cache/kodemo."
+            ));
             std::process::exit(101);
         }
     }
+}
+
+fn print_help() {
+    println!(
+        "Kodemo {version} — native Rust IDE for modest machines\n\n\
+USAGE:\n  kodemo [FOLDER] [OPTIONS]\n\n\
+OPTIONS:\n  -h, --help              Show this help and exit\n  -V, --version           Print the version\n      --software          Force Mesa software OpenGL rendering\n      --setup             Open the graphical first-run setup\n      --setup --tui       Run the text setup instead\n      --apply-setup ...   Save installer choices (theme/render/ai/webkit/quant/font)\n      --download-model [q4_0|q4_k_m]        Download the code-only Qwen Coder model\n      --download-instruct [q4_0|q4_k_m]     Download the optional chat model\n            --setup-done        Show the “Your setup is done!” window\n\
+      --no-setup          Skip the automatic first-run wizard\n\
+n\
+FILES:\n  Settings: {config}\n  Models:   ~/.local/share/kodemo/models\n  Cache:    ~/.cache/kodemo\n\n\
+Shortcuts: Ctrl+S save · Ctrl+P quick open · Ctrl+Shift+P commands · Ctrl+` terminal\n\
+           Ctrl+= / Ctrl+- editor zoom · Tab accept AI suggestion · F5 reload preview",
+        version = env!("CARGO_PKG_VERSION"),
+        config = Settings::path().display()
+    );
+}
+
+fn setup_tui() {
+    use std::io::{self, Write};
+    let mut settings = Settings::load();
+    println!("Kodemo setup (text mode)\n");
+    let ask = |label: &str, default: &str| -> String {
+        print!("{label} [{default}]: ");
+        let _ = io::stdout().flush();
+        let mut value = String::new();
+        let _ = io::stdin().read_line(&mut value);
+        let value = value.trim().to_owned();
+        if value.is_empty() { default.to_owned() } else { value }
+    };
+    let lang = ask("Language / Idioma (en/pt)", if settings.lang.is_pt() { "pt" } else { "en" });
+    settings.lang = if lang.starts_with("pt") { crate::settings::Lang::Pt } else { crate::settings::Lang::En };
+    let theme = ask("Theme (Kodemo Dark / Kodemo Light / AMOLED Black)", &settings.theme);
+    if crate::theme::theme_names().contains(&theme.as_str()) {
+        settings.theme = theme;
+    }
+    let font = ask("Font family (Inter / System Mono / Space Grotesk)", &settings.font_family);
+    if matches!(font.as_str(), "Inter" | "System Mono" | "Space Grotesk") {
+        settings.font_family = font;
+    }
+    let render = ask("Rendering (hardware/software)", if settings.software_rendering { "software" } else { "hardware" });
+    settings.software_rendering = render.starts_with("soft");
+    let ai = ask("Install local AI ghost text? (yes/no)", if settings.ai_enabled { "yes" } else { "no" });
+    settings.ai_enabled = !ai.starts_with('n');
+    let quant = ask("Model quality (q4_0/q4_k_m)", &settings.ai_model_quant);
+    settings.ai_model_quant = if quant == "q4_k_m" { "q4_k_m" } else { "q4_0" }.to_owned();
+    let chat = ask("Also install the optional Instruct chat model? (yes/no)", "no");
+    let _ = settings.save();
+    if settings.ai_enabled {
+        println!("Downloading the code model…");
+        match ai::download_model_blocking(&settings.ai_model_quant) {
+            Ok(path) => {
+                settings.ai_model_path = path.to_string_lossy().to_string();
+                let _ = settings.save();
+            }
+            Err(err) => eprintln!("Kodemo: {err}"),
+        }
+    }
+    if chat.starts_with('y') {
+        println!("Downloading the Instruct chat model…");
+        match ai::download_instruct_model_blocking(&settings.ai_model_quant) {
+            Ok(_) => {}
+            Err(err) => eprintln!("Kodemo: {err}"),
+        }
+    }
+    println!("Setup saved to {}", Settings::path().display());
 }
 
 fn relaunch_software(args: &[String]) -> bool {
@@ -188,11 +343,26 @@ fn apply_setup(args: &[String]) {
     if let Some(ai) = value("--ai") {
         settings.ai_enabled = ai != "off";
     }
+    if let Some(instruct) = value("--instruct") {
+        settings.instruct_chat = instruct != "off";
+    }
     if let Some(webkit) = value("--webkit") {
         settings.preview_auto_start = webkit != "off";
     }
     if let Some(quant) = value("--quant") {
-        settings.ai_model_quant = if quant == "q4_0" { "q4_0" } else { "q4_k_m" }.to_owned();
+        settings.ai_model_quant = if quant == "q4_k_m" { "q4_k_m" } else { "q4_0" }.to_owned();
+    }
+    if let Some(font) = value("--font") {
+        if matches!(font.as_str(), "Inter" | "System Mono" | "Space Grotesk") {
+            settings.font_family = font;
+        }
+    }
+    if let Some(lang) = value("--lang") {
+        settings.lang = if lang.starts_with("pt") {
+            crate::settings::Lang::Pt
+        } else {
+            crate::settings::Lang::En
+        };
     }
     if let Some(model) = settings.find_model() {
         settings.ai_model_path = model.to_string_lossy().to_string();
@@ -203,93 +373,85 @@ fn apply_setup(args: &[String]) {
     }
 }
 
-struct SetupDoneApp {
-    jump: Option<eframe::egui::TextureHandle>,
-    icon: Option<eframe::egui::TextureHandle>,
+struct ErrorApp {
+    message: String,
+    art: Option<eframe::egui::TextureHandle>,
 }
 
-impl eframe::App for SetupDoneApp {
+impl eframe::App for ErrorApp {
     fn update(&mut self, ctx: &eframe::egui::Context, _frame: &mut eframe::Frame) {
-        let palette = eframe::egui::Color32::from_rgb(11, 17, 32);
-        eframe::egui::CentralPanel::default()
-            .frame(eframe::egui::Frame::NONE.fill(palette))
+        use eframe::egui::{self, Color32, RichText};
+        let bg = Color32::from_rgb(12, 8, 12);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(bg).inner_margin(22))
             .show(ctx, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.add_space(18.0);
-                    if let Some(jump) = &self.jump {
-                        ui.add(
-                            eframe::egui::Image::from_texture(jump)
-                                .fit_to_exact_size(eframe::egui::Vec2::new(240.0, 240.0)),
-                        );
-                    } else if let Some(icon) = &self.icon {
-                        ui.add(
-                            eframe::egui::Image::from_texture(icon)
-                                .fit_to_exact_size(eframe::egui::Vec2::splat(140.0)),
-                        );
+                    if let Some(art) = &self.art {
+                        ui.add(egui::Image::from_texture(art).fit_to_exact_size(egui::vec2(160.0, 160.0)));
                     }
-                    ui.add_space(8.0);
                     ui.label(
-                        eframe::egui::RichText::new("Your setup is done!")
-                            .font(crate::theme::display_font(30.0))
-                            .color(eframe::egui::Color32::WHITE),
+                        RichText::new("Kodemo hit a problem")
+                            .font(crate::theme::display_font(25.0))
+                            .color(Color32::WHITE),
                     );
                     ui.add_space(6.0);
-                    ui.label(
-                        eframe::egui::RichText::new(
-                            "Kodemi is ready to jump into your first project.",
-                        )
-                        .size(13.0)
-                        .color(eframe::egui::Color32::from_rgb(148, 163, 184)),
-                    );
-                    ui.add_space(16.0);
-                    if ui
-                        .add(
-                            eframe::egui::Button::new(
-                                eframe::egui::RichText::new("Open Kodemo").size(13.0),
-                            )
-                            .fill(eframe::egui::Color32::from_rgb(6, 182, 212))
-                            .min_size(eframe::egui::Vec2::new(150.0, 34.0)),
-                        )
-                        .clicked()
-                    {
-                        ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
-                    }
                 });
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    ui.label(
+                        RichText::new(&self.message)
+                            .font(egui::FontId::monospace(11.5))
+                            .color(Color32::from_rgb(255, 105, 105)),
+                    );
+                });
+                ui.add_space(10.0);
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new("Close").color(Color32::from_rgb(20, 8, 8)))
+                            .fill(Color32::from_rgb(240, 120, 120))
+                            .corner_radius(5.0),
+                    )
+                    .clicked()
+                {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
             });
     }
 }
 
-/// A tiny celebratory window shown at the end of the .deb setup.
-fn run_setup_done() {
-    let texture = |ctx: &eframe::egui::Context, bytes: &[u8], name: &str| {
-        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-        let size = [image.width() as usize, image.height() as usize];
-        let color = eframe::egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        Some(ctx.load_texture(name, color, eframe::egui::TextureOptions::LINEAR))
-    };
+fn run_error_window(message: &str) {
+    if std::env::var_os("DISPLAY").is_none() {
+        return;
+    }
+    let message = message.to_owned();
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Kodemo — setup complete")
-            .with_inner_size([620.0, 480.0])
-            .with_resizable(false),
+            .with_title("Kodemo — error")
+            .with_inner_size([560.0, 500.0])
+            .with_resizable(true),
         ..Default::default()
     };
     let _ = eframe::run_native(
-        "Kodemo setup",
+        "Kodemo error",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             crate::theme::install_fonts(&cc.egui_ctx, 14.0, 13.0);
-            Ok(Box::new(SetupDoneApp {
-                jump: texture(
-                    &cc.egui_ctx,
-                    include_bytes!("../assets/kodemi-jump.png"),
-                    "kodemi-jump",
-                ),
-                icon: texture(
-                    &cc.egui_ctx,
-                    include_bytes!("../assets/kodemo-icon.png"),
-                    "kodemo-icon-setup",
-                ),
+            let art = image::load_from_memory(include_bytes!("../assets/kodemi-error.png"))
+                .ok()
+                .map(|image| {
+                    let image = image.thumbnail(320, 320).to_rgba8();
+                    let size = [image.width() as usize, image.height() as usize];
+                    eframe::egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw())
+                })
+                .map(|color| {
+                    cc.egui_ctx.load_texture(
+                        "kodemi-error",
+                        color,
+                        eframe::egui::TextureOptions::LINEAR,
+                    )
+                });
+            Ok(Box::new(ErrorApp {
+                message: message.clone(),
+                art,
             }))
         }),
     );

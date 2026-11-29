@@ -22,7 +22,7 @@ Written in 100% Rust · Built with egui · No Electron · No telemetry
 Most modern editors are built on Electron and quietly send usage data to a server. Kodemo is not.
 
 - **Native Rust binary.** One executable, no runtime, no Node.js.
-- **Lean on RAM.** Lighter than Electron-based editors. Heavy features unload when idle.
+- **Lean on RAM.** Around 90 MB idle on Linux, and heavy features unload when idle.
 - **Zero telemetry.** Kodemo sends nothing to any server. Audit it yourself — it's open source.
 - **Runs on old hardware.** From OpenGL 2.0 GPUs to modern ones, with software fallback.
 - **Cross-platform.** Linux, Windows and macOS — same editor everywhere.
@@ -37,7 +37,7 @@ Linux (`.deb`, AppImage), Windows (`.exe`), macOS (`.dmg`). Runs on OpenGL 2.0 h
 
 ### 📝 Editor
 
-VS Code–style layout, syntax highlighting, line numbers, font ligatures, command palette, file tree, right-click **Select All**, and async I/O that never blocks the UI.
+VS Code–style layout, syntax highlighting, line numbers, font ligatures, command palette, file tree, right-click **Select All**, word wrap on by default, automatic HTML/bracket/quote closing, diacritics input, and a color popup that appears while you type `#hex`, `rgb(...)` or a CSS color name. New files stay as unsaved buffers until **Ctrl+S**. Ctrl+= and Ctrl+- zoom only the editor text; the rest of the UI stays put. Scroll over the tab strip to switch files.
 
 ### 🌍 Languages
 
@@ -45,21 +45,37 @@ Rust, Python, JavaScript, TypeScript, HTML, CSS, JSON, Markdown, TOML, YAML, She
 
 ### 🤖 Local AI ghost autocomplete
 
-**Qwen 2.5 Coder 0.5B** running locally via `llama.cpp`. No cloud, no API key, no network after the one-time model download. FIM prompting, context-aware multi-line suggestions, prompt caching, and a CPU priority boost for the local server. Loads on first request and **unloads when idle**.
+**Qwen 2.5 Coder 0.5B (code-only, Q4_0)** running locally via `llama.cpp`. No cloud, no API key, no network after the one-time model download. FIM prompting, context-aware multi-line suggestions, prompt caching, and a CPU priority boost for the local server. The sidebar shows the active GGUF and can switch between installed models.
 
-If no model is installed, enabling ghost text downloads Q4_K_M or Q4_0 automatically. The `.deb` installer can also fetch it during setup.
+Ghost text fades in token by token in an opaque, bordered block, so it never sits transparently on top of the surrounding source. It retries with a wider prompt when Qwen is slow and stops after repeated failures instead of looping. The **AI sidebar** is a responsive chat assistant with the optional Qwen Coder **Instruct** model; it works without an open file. It can propose create/modify/delete actions inside the active workspace, shows a reviewable plan, and only writes files after **Apply changes**. Full project generation happens in a fresh sandbox folder chosen by the model, which then becomes the workspace, so it cannot overwrite user files. Run → **Debug with AI** reviews the current file and lists suspected problems under **Problems**, with red underlines on the named lines. If no model is installed, enabling ghost text downloads Q4_0 or Q4_K_M automatically through Hugging Face, hf-mirror or ModelScope, choosing the fastest reachable mirror. The installer can fetch the code model, the optional chat model, or both.
 
 ### 🌐 Built-in WebView
 
-Embedded WebKitGTK panel for live-previewing HTML, CSS, and JS. Serves your workspace on a local port, and **suspends when hidden** so it never burns memory in the background.
+Embedded WebKitGTK panel for live-previewing HTML, CSS, and JS. Serves your workspace on a local port. The mouse wheel is forwarded to the WebKit X11 child, hardware rendering lets WebKit use its GPU compositor, software mode disables DMABUF/compositing, and the helper **suspends when hidden**. The panel slides in and out, and does not open at startup when no workspace exists.
 
 ### 🎨 Themes
 
-17 built-in themes, import VS Code color themes as JSON, full light/dark support, and an AMOLED black mode.
+17 built-in themes, custom theme JSON import, custom TTF/OTF font import, full light/dark support, an AMOLED black mode, and an optional Kodemo-drawn title bar with responsive window controls.
 
 ### 🌍 Internationalization
 
-**English** and **Brazilian Portuguese** out of the box, with instant switching. The spell checker uses a Brazilian Portuguese dictionary.
+**English** and **Brazilian Portuguese** out of the box, with instant switching. Accented Latin characters and emoji are supported in the editor. The setup wizard follows the machine's `LANG` when choosing its initial language, and new HTML files use the system locale for `<html lang="…">`.
+
+### 🖼️ Hover previews
+
+Hover an image, SVG, video or audio file in the explorer, file picker or an editor path. Images and SVGs render at their original aspect ratio with the **original pixel size** in the caption; MP4/MKV/WebM/AVI/MOV and other videos play live frames inside the hover card (looping through ffmpeg) with a short sound sample through mpv or ffplay. Long names wrap onto their own row so size and resolution never overlap. Audio uses a low-latency buffer, and video hover sound can be disabled in Settings.
+
+### 🛠️ Terminal and diagnostics
+
+Run a terminal command directly from the editor's right-click menu (selection or file path is inserted into the command line). Compiler output is parsed into **Problems**, with the error/warning count in the status bar; click a problem to jump to its file and line. If a build fails because a compiler is missing, Kodemo offers to install the matching apt package through `pkexec`, with the install streamed in the terminal. Errors and crashes have optional sound cues.
+
+### 🎨 Appearance and setup
+
+17 built-in themes, custom palettes, custom theme JSON and TTF import, three bundled UI font families (Inter, System Mono, Space Grotesk), an AMOLED black mode, and an optional built-in title bar. First-run setup is a three-step, responsive graphical wizard with live previews, or a text wizard (`kodemo --setup --tui`). The bundled Welcome project opens only on the first launch after installation; later launches reopen your last folder or start with a calm empty workspace (sidebar and WebView stay closed until a folder is opened). Settings can clear the cache or reinstall Kodemo from scratch.
+
+### 🔔 Updates and recovery
+
+Kodemo checks GitHub releases at startup and shows Kodemi the detective when a newer version or a missing local component is found. Unexpected crashes open a window with Kodemi and the error log in red instead of disappearing silently.
 
 ### ⚡ Auto-scaffold
 
@@ -67,7 +83,7 @@ Create an empty file and Kodemo fills in idiomatic boilerplate. One undo removes
 
 ### 🧩 Snippets
 
-Emmet-compatible (`!`, `html:5`) plus **Bootstrap 5** components: `bs5`, `bs:navbar`, `bs:card`, `bs:modal`, `bs:grid`, `bs:form`, `bs:table`, `bs:alert`, `bs:btn`, and `bsi:` for icons.
+Emmet-compatible (`!`, `html:5`) plus **Bootstrap 5** scaffolding: `bs5`, `bs5:navbar`, `bs5:card`, `bs5:form` and `bs5:modal`. The trigger is included in each suggestion, and the popup shows the short trigger name instead of the full snippet body, so accepting `bs5` inserts the complete starter page. File-name and path completion uses the workspace file list, and ghost suggestions don't hijack Enter — it always inserts a line break.
 
 ### 🔋 Energy Saver
 
@@ -85,12 +101,12 @@ Kodemo targets machines that other IDEs have left behind.
 | :--- | :--- |
 | CPU | 64-bit dual-core, 1.6 GHz (x86-64 or ARM64) |
 | RAM | **1 GB** (2 GB recommended for the local AI) |
-| Disk | 40 MB without AI · **~550 MB** with the Q4_K_M model |
+| Disk | 40 MB without AI · **~450 MB** with the Q4_0 model · ~550 MB with Q4_K_M |
 | GPU | OpenGL 2.0, or Mesa's software renderer |
 | Display | 1024 × 600 |
 | OS | Linux (X11; Wayland through XWayland), Windows 10, macOS 11 |
-| Libraries | `libgl1`, `libx11-6`, `libxkbcommon0`, `libfontconfig1` |
-| Optional | `libwebkit2gtk-4.1-0` for the website preview, `curl` for model downloads, `git` for the Git panel |
+| Libraries | `libgl1`, `libx11-6`, `libxkbcommon0`, `libfontconfig1`, `libwebkit2gtk-4.1-0`, `curl`, `yad` |
+| Optional | `git` for the Git panel, `ffmpeg`/`ffprobe` for SVG and video hover previews, `mpv`/`ffplay` for video hover sound, `pw-play`/`paplay`/`aplay` for low-latency UI cues |
 
 ### Recommended
 
@@ -120,12 +136,22 @@ The installer asks, through debconf:
 
 1. which **color theme** to start with;
 2. whether to use **hardware (OpenGL) or software rendering**;
-3. whether to enable the **WebKitGTK website preview** (the package recommends `libwebkit2gtk-4.1-0` and reuses the system copy when present);
-4. whether to **download the local Qwen model** now, and whether to use **Q4_K_M** (better) or **Q4_0** (smaller).
+3. whether to enable the **WebKitGTK website preview** (`libwebkit2gtk-4.1-0` is a package dependency and is reused when already present);
+4. which **UI font** to use;
+5. whether to install the bundled **llama.cpp `llama-server`** and the local **Qwen Coder Q4_0** model now;
+6. whether to also install the optional **Instruct** model for the chat sidebar.
 
-It then prints — and, if `yad` is available, shows a small window with — **“Your setup is done!”** and Kodemi mascot jumping (`kodemi-jump.png`).
+After installation, the same choices are available in the three-step graphical wizard (appearance with live font/theme preview, local AI with resource warnings, then installs with progress). It opens automatically on first launch:
 
-Skip the model during setup and Kodemo will offer to download it the first time you enable ghost suggestions.
+```sh
+kodemo --setup        # GUI wizard
+kodemo --setup --tui  # text wizard
+kodemo --no-setup     # skip the first-run check
+```
+
+The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The post-install step also uses `yad` (or Zenity) to show **“Your setup is done!”** with Kodemi jumping (`kodemi-jump.png`).
+
+Skip a model during setup and Kodemo will offer to download it the first time you enable ghost suggestions; the Instruct model can be added later from **Settings → Local AI**.
 
 ### Other platforms
 
@@ -148,14 +174,11 @@ Linux build dependencies:
 
 ```sh
 sudo apt install build-essential pkg-config libgl1-mesa-dev libx11-dev \
-    libxkbcommon-dev libfontconfig1-dev
+    libxkbcommon-dev libfontconfig1-dev libwebkit2gtk-4.1-dev \
+    curl yad
 ```
 
-Optional, for the embedded preview helper:
-
-```sh
-sudo apt install libwebkit2gtk-4.1-dev
-```
+The WebKitGTK, `curl` and `yad` runtime pieces are required for the embedded preview, mirror downloads and native setup dialogs. `ffmpeg`, `mpv` and `git` are optional preview/audio/source-control helpers.
 
 ### 2. Build
 
@@ -183,6 +206,12 @@ If the GPU driver refuses to create a context, Kodemo relaunches itself with Mes
 
 ```sh
 kodemo --software
+```
+
+For a complete option list, including model download commands and the setup wizards:
+
+```sh
+kodemo --help
 ```
 
 ### 3. Test
@@ -234,13 +263,27 @@ Kodemo releases resources when they aren't in use:
 
 | State | Approximate memory |
 | :--- | :--- |
-| Idle, start page | **~70 MB** |
+| Idle, start page, AI off, no WebView | **~65 MB** (77 MB with the first-run missing-dependency popup) |
 | Project open, AI off, WebView closed | **~100 MB** |
 | + Local AI loaded | **~400 MB** |
 | + WebView showing a real website | **~700 MB** |
 | **After AI unload + WebView suspend** | **~120 MB** |
 
-*Measured as RSS for the whole process tree on Linux. The CPU/RAM indicator in the top bar sums Kodemo, the WebView helper, the Qwen server and any terminal child process.*
+*Measured as RSS for the whole process tree on Linux (Hardware OpenGL, AMD/Intel Mesa driver). The CPU/RAM indicator in the top bar sums Kodemo, the WebView helper, the Qwen server and any terminal child process.*
+
+---
+
+## Alpha release notes
+
+This Alpha refresh focuses on the details that make the editor feel finished:
+
+- **Preview panel** keeps a stable width until you drag its left grab strip, scrolls vertically with the wheel, and no longer grows while hovered.
+- **Editor input** accepts dead keys and composed diacritics (for example `á`, `é`, `ç`) on X11, including empty pre-edit events.
+- **Ghost autocomplete** is drawn as an opaque rounded chip with a border on one line, placed after existing text, so the preview never covers source as translucent ghost text; Tab still inserts the full multi-line suggestion.
+- **Bootstrap 5 snippets** accept the exact `bs5` trigger, include the trigger in each completion, and display readable trigger labels in the popup.
+- **Video hover previews** play the video with ffmpeg instead of freezing on one frame, loop while hovered, and stop the decoder when the pointer leaves.
+- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically.
+- **UI sounds** use preloaded PCM WAV clips with low-latency players (`pw-play`, `paplay`, `aplay`, then `mpv`/`ffplay`), so success and error cues start without the previous MP3 delay.
 
 ---
 
@@ -252,7 +295,6 @@ Bundled third-party assets keep their own licenses:
 
 - **Inter**, **JetBrains Mono**, **Space Grotesk** — SIL Open Font License 1.1;
 - **Phosphor Icons** — MIT;
-- **Brazilian Portuguese word list** — MPL-2.0 (see `assets/dict/pt_BR-LICENSE.txt`);
 - **llama.cpp**, when bundled in a package — MIT.
 
 The local Qwen model is downloaded separately and is subject to the Qwen license.

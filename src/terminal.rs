@@ -41,6 +41,7 @@ pub struct Terminal {
     history_index: Option<usize>,
     rx: Option<Receiver<TermEvent>>,
     has_focus: bool,
+    focus_requested: bool,
 }
 
 impl Terminal {
@@ -54,6 +55,7 @@ impl Terminal {
             history_index: None,
             rx: None,
             has_focus: false,
+            focus_requested: false,
         };
         terminal.info("Kodemo terminal — commands run locally in the workspace folder.");
         terminal
@@ -75,6 +77,14 @@ impl Terminal {
             kind: LineKind::Info,
             text: text.into(),
         });
+    }
+
+    /// Put a command in the input line and focus it, without executing it.
+    /// Used by “Run in Terminal” context-menu actions so the user can review
+    /// or edit the command before pressing Enter.
+    pub fn insert_command(&mut self, command: impl Into<String>) {
+        self.input = command.into();
+        self.focus_requested = true;
     }
 
     pub fn run_input(&mut self) {
@@ -142,6 +152,7 @@ impl Terminal {
                     });
             }
             Err(err) => {
+                crate::sound::play(crate::sound::Sound::Error);
                 self.lines.push(TermLine {
                     kind: LineKind::Error,
                     text: format!("Could not start shell: {err}"),
@@ -150,7 +161,8 @@ impl Terminal {
         }
     }
 
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self) -> bool {
+        let mut changed = false;
         let mut events = Vec::new();
         if let Some(rx) = &self.rx {
             while let Ok(event) = rx.try_recv() {
@@ -158,6 +170,7 @@ impl Terminal {
             }
         }
         for event in events {
+            changed = true;
             match event {
                 TermEvent::Line(line) => self.lines.push(TermLine {
                     kind: LineKind::Output,
@@ -172,6 +185,7 @@ impl Terminal {
                             text: "Process finished with exit code 0".to_owned(),
                         });
                     } else {
+                        crate::sound::play(crate::sound::Sound::Error);
                         self.lines.push(TermLine {
                             kind: LineKind::Error,
                             text: format!("Process finished with exit code {code}"),
@@ -183,6 +197,7 @@ impl Terminal {
         if self.lines.len() > 4000 {
             self.lines.drain(0..1000);
         }
+        changed
     }
 
     pub fn show(&mut self, ui: &mut Ui, palette: &ThemePalette) {
@@ -241,6 +256,10 @@ impl Terminal {
                     .margin(egui::Margin::symmetric(6, 4)),
             );
             self.has_focus = response.has_focus();
+            if self.focus_requested {
+                response.request_focus();
+                self.focus_requested = false;
+            }
             if self.running {
                 ui.spinner();
             }

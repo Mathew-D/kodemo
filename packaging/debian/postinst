@@ -6,8 +6,10 @@ set -e
 db_input high kodemo/theme || true
 db_input high kodemo/rendering || true
 db_input high kodemo/webkit || true
+db_input high kodemo/font || true
 db_input high kodemo/ai || true
 db_input high kodemo/model || true
+db_input high kodemo/instruct || true
 db_go || true
 
 db_get kodemo/theme || true
@@ -20,6 +22,10 @@ db_get kodemo/ai || true
 AI="$RET"
 db_get kodemo/model || true
 MODEL="$RET"
+db_get kodemo/font || true
+FONT="$RET"
+db_get kodemo/instruct || true
+INSTRUCT="$RET"
 
 TARGET_USER="${SUDO_USER:-}"
 if [ -z "$TARGET_USER" ] || [ "$TARGET_USER" = "root" ]; then
@@ -43,9 +49,11 @@ if [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
     [ "$AI" = "false" ] && AI_FLAG="off"
     WEBKIT_FLAG="on"
     [ "$WEBKIT" = "false" ] && WEBKIT_FLAG="off"
+    INSTRUCT_FLAG="off"
+    [ "$INSTRUCT" = "true" ] && INSTRUCT_FLAG="on"
     as_user /usr/bin/kodemo --apply-setup \
         --theme "$THEME" --render "$RENDER" --ai "$AI_FLAG" --webkit "$WEBKIT_FLAG" \
-        --quant "$MODEL" \
+        --quant "$MODEL" --font "$FONT" --instruct "$INSTRUCT_FLAG" \
         || echo "Kodemo: could not write the initial settings; defaults will be used."
 fi
 
@@ -63,6 +71,13 @@ if [ "$AI" = "true" ] && [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
             echo "Kodemo will try again when you enable ghost suggestions."
         fi
     fi
+fi
+
+if [ "$AI" = "true" ] && [ "$INSTRUCT" = "true" ] \
+    && [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
+    echo "Kodemo: downloading the optional Instruct chat model ($MODEL)..."
+    as_user /usr/bin/kodemo --download-instruct "$MODEL" \
+        || echo "Kodemo: the chat model could not be downloaded; add it later in Settings."
 fi
 
 echo ""
