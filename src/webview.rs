@@ -237,6 +237,7 @@ impl PreviewWebView {
             if let Some(display) = self.display.as_ref() {
                 unsafe {
                     select_wheel_tree(&display.xlib, display.display, xid, 0);
+                    grab_wheel_tree(&display.xlib, display.display, xid, 0);
                 }
                 self.scroll_selected = true;
             }
@@ -440,6 +441,58 @@ unsafe fn select_wheel_tree(
             let child = *children.add(index);
             if child != 0 {
                 select_wheel_tree(xlib, display, child, depth + 1);
+            }
+        }
+        (xlib.XFree)(children.cast());
+    }
+}
+
+/// Take an explicit passive grab on the wheel buttons. Selecting ButtonPress
+/// is not enough on some GTK/WebKit versions because the render widget owns an
+/// implicit grab and silently swallows wheel events. With the grab Kodemo
+/// receives every notch over the page and forwards it to the scroll bridge;
+/// a middle-click autoscroll still belongs to WebKit.
+unsafe fn grab_wheel_tree(
+    xlib: &x11_dl::xlib::Xlib,
+    display: *mut x11_dl::xlib::Display,
+    window: x11_dl::xlib::Window,
+    depth: u8,
+) {
+    for button in [x11_dl::xlib::Button4, x11_dl::xlib::Button5] {
+        let _ = (xlib.XGrabButton)(
+            display,
+            button,
+            x11_dl::xlib::AnyModifier,
+            window,
+            0,
+            x11_dl::xlib::ButtonPressMask as u32,
+            x11_dl::xlib::GrabModeAsync,
+            x11_dl::xlib::GrabModeAsync,
+            0,
+            0,
+        );
+    }
+    if depth >= 8 {
+        return;
+    }
+    let mut root: x11_dl::xlib::Window = 0;
+    let mut parent: x11_dl::xlib::Window = 0;
+    let mut children: *mut x11_dl::xlib::Window = std::ptr::null_mut();
+    let mut count: std::os::raw::c_uint = 0;
+    if (xlib.XQueryTree)(
+        display,
+        window,
+        &mut root,
+        &mut parent,
+        &mut children,
+        &mut count,
+    ) != 0
+        && !children.is_null()
+    {
+        for index in 0..count as usize {
+            let child = *children.add(index);
+            if child != 0 {
+                grab_wheel_tree(xlib, display, child, depth + 1);
             }
         }
         (xlib.XFree)(children.cast());

@@ -598,6 +598,33 @@ a:hover { color: var(--brand-blue); }
 .kodemi-traits li:last-child { border-bottom: none; }
 .kodemi-traits i { color: var(--brand-cyan); margin-top: 4px; flex-shrink: 0; }
 
+/* ---------- Real screenshots ---------- */
+.screenshot-card {
+  margin: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background: var(--card);
+  box-shadow: 0 24px 60px -32px rgba(0, 0, 0, .7);
+}
+.screenshot-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-bottom: 1px solid var(--border);
+}
+.screenshot-card figcaption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  color: var(--text-muted);
+  font-size: .84rem;
+}
+.screenshot-card figcaption strong { color: var(--text); font-size: .92rem; }
+.screenshot-card figcaption span { font-family: var(--font-mono); font-size: .75rem; color: var(--brand-cyan); }
+
 /* ---------- Swiper ---------- */
 .kodemo-swiper { padding: 20px 4px 60px; }
 .kodemo-swiper .swiper-slide { height: auto; padding: 8px; }
@@ -772,7 +799,7 @@ kbd {
         <div class="hero-meta">
           <span><i class="fa-brands fa-linux"></i><i class="fa-brands fa-windows ms-1"></i><i class="fa-brands fa-apple ms-1"></i><span class="ms-1" data-i18n="hero_meta_0">Linux · Windows · macOS</span></span>
           <span><i class="fa-solid fa-lock"></i><span data-i18n="hero_meta_2">No telemetry</span></span>
-          <span><i class="fa-solid fa-scale-balanced"></i><span data-i18n="hero_meta_1">MIT OR Apache-2.0</span></span>
+          <span><i class="fa-solid fa-scale-balanced"></i><span data-i18n="hero_meta_1">GPL-3.0-only</span></span>
         </div>
       </div>
 
@@ -878,14 +905,14 @@ kbd {
         <div class="feature-card">
           <div class="feature-icon"><i class="fa-solid fa-wand-magic-sparkles"></i></div>
           <h3 data-i18n="f2_title">Ghost Autocomplete</h3>
-          <p data-i18n="f2_body">Local Qwen 2.5 Coder 0.5B via llama.cpp. Private by default, offline by design.</p>
+          <p data-i18n="f2_body">Local Qwen 2.5 Coder 0.5B Base via llama.cpp. FIM ghost text, deduplicated lines, private by default.</p>
         </div>
       </div>
       <div class="col-md-6 col-lg-4" data-aos="fade-up">
         <div class="feature-card">
           <div class="feature-icon"><i class="fa-solid fa-globe"></i></div>
           <h3 data-i18n="f3_title">Built-in WebView</h3>
-          <p data-i18n="f3_body">Live-preview HTML, CSS and JS without leaving the editor. Suspends when hidden to save RAM.</p>
+          <p data-i18n="f3_body">Live preview with soft wheel scrolling, direct HTML preview without a folder, and a live resolution/ratio readout.</p>
         </div>
       </div>
       <div class="col-md-6 col-lg-4" data-aos="fade-up" data-aos-delay="80">
@@ -923,6 +950,27 @@ kbd {
           <p data-i18n="f8_body">Empty file? Get working boilerplate immediately. Undo with Ctrl+Z.</p>
         </div>
       </div>
+      <div class="col-md-6 col-lg-4" data-aos="fade-up">
+        <div class="feature-card">
+          <div class="feature-icon"><i class="fa-solid fa-sliders"></i></div>
+          <h3 data-i18n="f9_title">CSS Design Tools</h3>
+          <p data-i18n="f9_body">Border-radius, box-shadow and font-size pickers with a live preview and one-click insertion.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-4" data-aos="fade-up" data-aos-delay="80">
+        <div class="feature-card">
+          <div class="feature-icon"><i class="fa-brands fa-bootstrap"></i></div>
+          <h3 data-i18n="f10_title">Bootstrap 5 + Tailwind</h3>
+          <p data-i18n="f10_body">All Bootstrap components under bs5:* and a Tailwind library under tw:* with readable trigger labels.</p>
+        </div>
+      </div>
+      <div class="col-md-6 col-lg-4" data-aos="fade-up" data-aos-delay="160">
+        <div class="feature-card">
+          <div class="feature-icon"><i class="fa-solid fa-terminal"></i></div>
+          <h3 data-i18n="f11_title">Dependency rescue</h3>
+          <p data-i18n="f11_body">A missing lua, node, gcc or php executable offers the matching apt package through pkexec.</p>
+        </div>
+      </div>
     </div>
   </div>
 </section>
@@ -948,7 +996,7 @@ kbd {
           </li>
           <li class="d-flex gap-3">
             <i class="fa-solid fa-magnifying-glass" style="color:var(--brand-cyan); margin-top:4px;"></i>
-            <span data-i18n="why_b3">Verify yourself: the full source code is public and licensed under MIT/Apache-2.0.</span>
+            <span data-i18n="why_b3">Verify yourself: the full source code is public and licensed under GPL-3.0-only.</span>
           </li>
         </ul>
       </div>
@@ -1063,7 +1111,34 @@ kbd {
     <div class="text-center mb-5" data-aos="fade-up">
       <span class="section-badge"><i class="fa-solid fa-images"></i><span data-i18n="show_badge">Showcase</span></span>
       <h2 class="section-title" data-i18n="show_title">A closer look.</h2>
-      <p class="section-sub mx-auto" data-i18n="show_sub">Four views of Kodemo — the editor, the WebView, the AI, and the themes.</p>
+      <p class="section-sub mx-auto" data-i18n="show_sub">Real captures from the GitHub Alpha — editor, CSS design tools, terminal and WebKit preview.</p>
+    </div>
+
+    <div class="row g-4 mb-4" data-aos="fade-up">
+      <div class="col-12">
+        <figure class="screenshot-card">
+          <img src="screenshots/editor.png" alt="Kodemo editor with HTML syntax highlighting, explorer, modern titlebar and responsive Run button" loading="lazy">
+          <figcaption><strong data-i18n="shot_editor">The editor, with responsive titlebar and command controls</strong><span>1286 × 628</span></figcaption>
+        </figure>
+      </div>
+      <div class="col-lg-4">
+        <figure class="screenshot-card h-100">
+          <img src="screenshots/design-tools.png" alt="Kodemo CSS design tools with border radius, box shadow and font size pickers" loading="lazy">
+          <figcaption><strong data-i18n="shot_design">CSS design tools</strong><span>Ctrl+Shift+D</span></figcaption>
+        </figure>
+      </div>
+      <div class="col-lg-4">
+        <figure class="screenshot-card h-100">
+          <img src="screenshots/terminal.png" alt="Kodemo integrated terminal running fastfetch" loading="lazy">
+          <figcaption><strong data-i18n="shot_terminal">A real shell, not a command list</strong><span>fastfetch</span></figcaption>
+        </figure>
+      </div>
+      <div class="col-lg-4">
+        <figure class="screenshot-card h-100">
+          <img src="screenshots/webview.png" alt="Kodemo WebKit preview showing a live page and viewport resolution" loading="lazy">
+          <figcaption><strong data-i18n="shot_preview">WebKit preview and live viewport size</strong><span>521 × 471 · 1.11:1</span></figcaption>
+        </figure>
+      </div>
     </div>
 
     <div class="swiper kodemo-swiper" data-aos="fade-up" data-aos-delay="120">
@@ -1341,32 +1416,32 @@ kbd {
     <div data-aos="zoom-in">
       <span class="section-badge"><i class="fa-solid fa-rocket"></i><span data-i18n="cta_badge">Download</span></span>
       <h2 class="section-title mx-auto" style="max-width:720px;" data-i18n="cta_title">Ready to try the future of IDEs?</h2>
-      <p class="section-sub mx-auto" data-i18n="cta_sub">Kodemo is free, open source, and runs on Linux, Windows and macOS.</p>
+      <p class="section-sub mx-auto" data-i18n="cta_sub">Kodemo is free software under GPL-3.0-only. The first GitHub Alpha ships Linux packages.</p>
 
       <div class="d-flex flex-wrap justify-content-center gap-3 mt-4 cta-buttons">
-        <a href="#" class="btn btn-brand d-inline-flex align-items-center gap-2">
+        <a href="https://github.com/miguel04685/kodemo/releases/latest" class="btn btn-brand d-inline-flex align-items-center gap-2">
           <i class="fa-brands fa-linux"></i>
           <span data-i18n="cta_btn_1">Linux (.deb)</span>
         </a>
-        <a href="#" class="btn btn-outline-brand d-inline-flex align-items-center gap-2">
+        <a href="https://github.com/miguel04685/kodemo/releases/latest" class="btn btn-outline-brand d-inline-flex align-items-center gap-2">
           <i class="fa-brands fa-linux"></i>
           <span data-i18n="cta_btn_2">Linux (AppImage)</span>
         </a>
-        <a href="#" class="btn btn-outline-brand d-inline-flex align-items-center gap-2">
-          <i class="fa-brands fa-windows"></i>
-          <span data-i18n="cta_btn_3">Windows (.exe)</span>
+        <a href="https://github.com/miguel04685/kodemo/releases/latest" class="btn btn-outline-brand d-inline-flex align-items-center gap-2">
+          <i class="fa-solid fa-box-open"></i>
+          <span data-i18n="cta_btn_3">Flatpak</span>
         </a>
-        <a href="#" class="btn btn-outline-brand d-inline-flex align-items-center gap-2">
-          <i class="fa-brands fa-apple"></i>
-          <span data-i18n="cta_btn_4">macOS (.dmg)</span>
+        <a href="https://github.com/miguel04685/kodemo/releases/latest" class="btn btn-outline-brand d-inline-flex align-items-center gap-2">
+          <i class="fa-solid fa-file-zipper"></i>
+          <span data-i18n="cta_btn_4">Portable .tar.gz</span>
         </a>
       </div>
 
       <div class="cta-terminal mt-5">
-        <span class="prompt">$</span> curl -fsSL kodemo.rs/install | sh
+        <span class="prompt">$</span> sudo apt install ./kodemo_0.1.0_amd64.deb
       </div>
       <p class="mt-3 mb-0" style="font-size:.82rem; color:var(--text-dim);" data-i18n="cta_hint">
-        The .deb installer guides you through theme, rendering, WebView, and AI model setup. One-line installer available for Linux and macOS.
+        The .deb guides you through theme, rendering, WebView and AI setup. AppImage, Flatpak and portable tarballs are on the same release page.
       </p>
     </div>
   </div>
@@ -1388,16 +1463,16 @@ kbd {
       <div class="col-md-7">
         <div class="footer-links justify-content-md-end">
           <a href="https://github.com/miguel04685/kodemo" target="_blank" rel="noopener"><i class="fa-brands fa-github me-1"></i>GitHub</a>
-          <a href="#"><i class="fa-solid fa-book me-1"></i><span data-i18n="footer_docs">Docs</span></a>
-          <a href="#"><i class="fa-solid fa-scale-balanced me-1"></i><span data-i18n="footer_license">License</span></a>
-          <a href="#"><i class="fa-solid fa-envelope me-1"></i><span data-i18n="footer_contact">Contact</span></a>
+          <a href="https://github.com/miguel04685/kodemo#readme" target="_blank" rel="noopener"><i class="fa-solid fa-book me-1"></i><span data-i18n="footer_docs">Docs</span></a>
+          <a href="https://github.com/miguel04685/kodemo/blob/main/LICENSE" target="_blank" rel="noopener"><i class="fa-solid fa-scale-balanced me-1"></i><span data-i18n="footer_license">License</span></a>
+          <a href="https://github.com/miguel04685/kodemo/issues" target="_blank" rel="noopener"><i class="fa-solid fa-envelope me-1"></i><span data-i18n="footer_contact">Contact</span></a>
         </div>
       </div>
     </div>
     <hr style="border-color: var(--border); margin: 32px 0 20px;" />
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
       <span style="font-size:.85rem;" data-i18n="footer_copy">© 2026 Kodemo. Built with Rust and egui.</span>
-      <span style="font-size:.85rem; font-family: var(--font-mono);">MIT OR Apache-2.0</span>
+      <span style="font-size:.85rem; font-family: var(--font-mono);">GPL-3.0-only</span>
     </div>
   </div>
 </footer>
@@ -1432,7 +1507,7 @@ const I18N = {
     hero_cta_1: "Download for your platform",
     hero_cta_2: "View source",
     hero_meta_0: "Linux · Windows · macOS",
-    hero_meta_1: "MIT OR Apache-2.0",
+    hero_meta_1: "GPL-3.0-only",
     hero_meta_2: "No telemetry",
     status_offline: "0 bytes sent",
 
@@ -1449,9 +1524,9 @@ const I18N = {
     f1_title: "Native Rust",
     f1_body: "Single binary. No Electron. No runtime. Boots in milliseconds on any of the three platforms.",
     f2_title: "Ghost Autocomplete",
-    f2_body: "Local Qwen 2.5 Coder 0.5B via llama.cpp. Private by default, offline by design.",
+    f2_body: "Local Qwen 2.5 Coder 0.5B Base via llama.cpp. FIM ghost text, deduplicated lines, private by default.",
     f3_title: "Built-in WebView",
-    f3_body: "Live-preview HTML, CSS and JS without leaving the editor. Suspends when hidden to save RAM.",
+    f3_body: "Live preview with soft wheel scrolling, direct HTML preview without a folder, and a live resolution/ratio readout.",
     f4_title: "17 Built-in Themes",
     f4_body: "Includes AMOLED black mode and full VS Code JSON theme import support.",
     f5_title: "Bilingual & Languages",
@@ -1462,13 +1537,19 @@ const I18N = {
     f7_body: "Adaptive throttling for CPU, AI, and WebView that gives your battery back.",
     f8_title: "Auto-scaffold",
     f8_body: "Empty file? Get working boilerplate immediately. Undo with Ctrl+Z.",
+    f9_title: "CSS Design Tools",
+    f9_body: "Border-radius, box-shadow and font-size pickers with a live preview and one-click insertion.",
+    f10_title: "Bootstrap 5 + Tailwind",
+    f10_body: "All Bootstrap components under bs5:* and a Tailwind library under tw:* with readable trigger labels.",
+    f11_title: "Dependency rescue",
+    f11_body: "A missing lua, node, gcc or php executable offers the matching apt package through pkexec.",
 
     why_badge: "Why Kodemo",
     why_title: "Lean. Private. Provable.",
     why_sub: "Kodemo uses less RAM than Electron-based editors and sends no data to any server. You don't have to trust us — every line is open source and auditable.",
     why_b1: "Native Rust binary — significantly lighter on RAM than Electron-based IDEs.",
     why_b2: "Zero telemetry, zero analytics, zero phone-home on every platform.",
-    why_b3: "Verify yourself: the full source code is public and licensed under MIT/Apache-2.0.",
+    why_b3: "Verify yourself: the full source code is public and licensed under GPL-3.0-only.",
 
     tel_prop_title: "A proprietary IDE",
     tel_bad: "Sends telemetry",
@@ -1490,7 +1571,11 @@ const I18N = {
 
     show_badge: "Showcase",
     show_title: "A closer look.",
-    show_sub: "Four views of Kodemo — the editor, the WebView, the AI, and the themes.",
+    show_sub: "Real captures from the GitHub Alpha — editor, CSS design tools, terminal and WebKit preview.",
+    shot_editor: "The editor, with responsive titlebar and command controls",
+    shot_design: "CSS design tools",
+    shot_terminal: "A real shell, not a command list",
+    shot_preview: "WebKit preview and live viewport size",
 
     kodemi_tag: "The Kodemo mascot",
     kodemi_title: "Meet Kodemi.",
@@ -1514,12 +1599,12 @@ const I18N = {
 
     cta_badge: "Download",
     cta_title: "Ready to try the future of IDEs?",
-    cta_sub: "Kodemo is free, open source, and runs on Linux, Windows and macOS.",
+    cta_sub: "Kodemo is free software under GPL-3.0-only. The first GitHub Alpha ships Linux packages.",
     cta_btn_1: "Linux (.deb)",
     cta_btn_2: "Linux (AppImage)",
-    cta_btn_3: "Windows (.exe)",
-    cta_btn_4: "macOS (.dmg)",
-    cta_hint: "The .deb installer guides you through theme, rendering, WebView, and AI model setup. One-line installer available for Linux and macOS.",
+    cta_btn_3: "Flatpak",
+    cta_btn_4: "Portable .tar.gz",
+    cta_hint: "The .deb guides you through theme, rendering, WebView and AI setup. AppImage, Flatpak and portable tarballs are on the same release page.",
 
     footer_tag: "A native code editor for Linux, Windows and macOS, built with Rust and egui. No Electron, no telemetry, no compromise.",
     footer_docs: "Docs",
@@ -1543,7 +1628,7 @@ const I18N = {
     hero_cta_1: "Baixar para sua plataforma",
     hero_cta_2: "Ver código-fonte",
     hero_meta_0: "Linux · Windows · macOS",
-    hero_meta_1: "MIT OU Apache-2.0",
+    hero_meta_1: "GPL-3.0-only",
     hero_meta_2: "Sem telemetria",
     status_offline: "0 bytes enviados",
 
@@ -1560,9 +1645,9 @@ const I18N = {
     f1_title: "Rust nativo",
     f1_body: "Binário único. Sem Electron. Sem runtime. Inicia em milissegundos nas três plataformas.",
     f2_title: "Autocomplete fantasma",
-    f2_body: "Qwen 2.5 Coder 0.5B local via llama.cpp. Privado por padrão, offline por design.",
+    f2_body: "Qwen 2.5 Coder 0.5B Base local via llama.cpp. Ghost text FIM, linhas sem repetição, privado por padrão.",
     f3_title: "WebView integrado",
-    f3_body: "Pré-visualize HTML, CSS e JS sem sair do editor. Suspende quando oculto para economizar RAM.",
+    f3_body: "Prévia com rolagem suave, HTML direto sem pasta aberta e resolução/proporção da janela em tempo real.",
     f4_title: "17 Temas Integrados",
     f4_body: "Inclui modo AMOLED black e suporte total à importação de temas JSON do VS Code.",
     f5_title: "Bilíngue & Linguagens",
@@ -1573,13 +1658,19 @@ const I18N = {
     f7_body: "Throttling adaptativo de CPU, IA e WebView que devolve a bateria do seu laptop.",
     f8_title: "Scaffold automático",
     f8_body: "Arquivo vazio? Comece com boilerplate funcional. Desfaça com Ctrl+Z.",
+    f9_title: "Ferramentas de design CSS",
+    f9_body: "Seletores de border-radius, box-shadow e font-size com prévia ao vivo e inserção em um clique.",
+    f10_title: "Bootstrap 5 + Tailwind",
+    f10_body: "Todos os componentes Bootstrap em bs5:* e uma biblioteca Tailwind em tw:* com rótulos legíveis.",
+    f11_title: "Resgate de dependências",
+    f11_body: "Um lua, node, gcc ou php ausente oferece o pacote apt correspondente via pkexec.",
 
     why_badge: "Por que Kodemo?",
     why_title: "Leve. Privado. Comprovável.",
     why_sub: "O Kodemo usa menos RAM que editores baseados em Electron e não envia dados para nenhum servidor. Você não precisa confiar em nós — cada linha é código aberto e auditável.",
     why_b1: "Binário nativo em Rust — significativamente mais leve na RAM que IDEs baseadas em Electron.",
     why_b2: "Zero telemetria, zero analytics, zero envio de dados em todas as plataformas.",
-    why_b3: "Verifique você mesmo: o código-fonte completo é público e licenciado sob MIT/Apache-2.0.",
+    why_b3: "Verifique você mesmo: o código-fonte completo é público e licenciado sob GPL-3.0-only.",
 
     tel_prop_title: "Uma IDE proprietária",
     tel_bad: "Envia telemetria",
@@ -1601,7 +1692,11 @@ const I18N = {
 
     show_badge: "Galeria",
     show_title: "Um olhar de perto.",
-    show_sub: "Quatro telas do Kodemo — o editor, o WebView, a IA e os temas.",
+    show_sub: "Capturas reais do Alpha do GitHub — editor, ferramentas CSS, terminal e prévia WebKit.",
+    shot_editor: "O editor, com barra de título e controles responsivos",
+    shot_design: "Ferramentas de design CSS",
+    shot_terminal: "Um shell real, não uma lista de comandos",
+    shot_preview: "Prévia WebKit e tamanho da janela em tempo real",
 
     kodemi_tag: "A mascote do Kodemo",
     kodemi_title: "Conheça a Kodemi.",
@@ -1625,12 +1720,12 @@ const I18N = {
 
     cta_badge: "Baixar",
     cta_title: "Pronto para experimentar o futuro das IDEs?",
-    cta_sub: "Kodemo é livre, open source e roda em Linux, Windows e macOS.",
+    cta_sub: "Kodemo é software livre sob GPL-3.0-only. O primeiro Alpha do GitHub traz pacotes para Linux.",
     cta_btn_1: "Linux (.deb)",
     cta_btn_2: "Linux (AppImage)",
-    cta_btn_3: "Windows (.exe)",
-    cta_btn_4: "macOS (.dmg)",
-    cta_hint: "O instalador .deb guia você pela escolha de tema, renderização, WebView e download do modelo de IA. Instalador de uma linha disponível para Linux e macOS.",
+    cta_btn_3: "Flatpak",
+    cta_btn_4: ".tar.gz portátil",
+    cta_hint: "O .deb guia você pelo tema, renderização, WebView e IA. AppImage, Flatpak e tarball portátil estão na mesma página de releases.",
 
     footer_tag: "Um editor de código nativo para Linux, Windows e macOS, feito com Rust e egui. Sem Electron, sem telemetria, sem concessões.",
     footer_docs: "Documentação",

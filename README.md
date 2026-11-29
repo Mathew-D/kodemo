@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/banner.png" alt="Kodemo's banner with icon and Kodemi mascot" width="75%" />
+<img src="assets/banner.png" alt="Kodemo's banner with icon and Kodemi mascot" width="92%" style="max-width: 1100px; min-width: 280px; height: auto;" />
 
 ---
 
@@ -8,7 +8,7 @@
 
 Written in 100% Rust · Built with egui · No Electron · No telemetry
 
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![License](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](#license)
 [![Platform](https://img.shields.io/badge/platform-linux%20%7C%20windows%20%7C%20macos-lightgrey.svg)](#installation)
 
 [Features](#features) · [Requirements](#requirements) · [Installation](#installation) · [Building](#building-from-source) · [Packaging](#packaging-a-deb) · [Configuration](#configuration)
@@ -37,7 +37,7 @@ Linux (`.deb`, AppImage), Windows (`.exe`), macOS (`.dmg`). Runs on OpenGL 2.0 h
 
 ### 📝 Editor
 
-VS Code–style layout, syntax highlighting, line numbers, font ligatures, command palette, file tree, right-click **Select All**, word wrap on by default, automatic HTML/bracket/quote closing, diacritics input, and a color popup that appears while you type `#hex`, `rgb(...)` or a CSS color name. New files stay as unsaved buffers until **Ctrl+S**. Ctrl+= and Ctrl+- zoom only the editor text; the rest of the UI stays put. Scroll over the tab strip to switch files.
+VS Code–style layout, syntax highlighting, line numbers, font ligatures, command palette, file tree, right-click **Select All**, word wrap on by default, automatic HTML/bracket/quote closing, diacritics input, and a color popup that appears while you type `#hex`, `rgb(...)` or a CSS color name. Comment-aware highlighting ignores keywords inside HTML `<!-- -->`, CSS `/* */`, PHP `//`, `#` and `/* */` blocks, and other language comment styles. New files stay as unsaved buffers until **Ctrl+S**. Ctrl+= and Ctrl+- zoom only the editor text; the rest of the UI stays put. Scroll over the tab strip to switch files.
 
 ### 🌍 Languages
 
@@ -51,11 +51,11 @@ Ghost text fades in token by token in an opaque, bordered block, so it never sit
 
 ### 🌐 Built-in WebView
 
-Embedded WebKitGTK panel for live-previewing HTML, CSS, and JS. Serves your workspace on a local port. The mouse wheel is forwarded to the WebKit X11 child, hardware rendering lets WebKit use its GPU compositor, software mode disables DMABUF/compositing, and the helper **suspends when hidden**. The panel slides in and out, and does not open at startup when no workspace exists.
+Embedded WebKitGTK panel for live-previewing HTML, CSS, and JS. Serves your workspace on a local port, or opens the last `.html` file directly with `file://` when no folder is open, so its relative assets still resolve. The header reports the live viewport resolution and aspect ratio. Soft mouse-wheel scrolling works over the whole page (X11 passive wheel grabs plus the JS bridge), hardware rendering lets WebKit use its GPU compositor, software mode disables DMABUF/compositing, and the helper **suspends when hidden**. The panel slides and fades in and out, and does not open at startup when no workspace exists.
 
-### 🎨 Themes
+### 🎨 Themes and design tools
 
-17 built-in themes, custom theme JSON import, custom TTF/OTF font import, full light/dark support, an AMOLED black mode, and an optional Kodemo-drawn title bar with responsive window controls.
+17 built-in themes, custom theme JSON import, custom TTF/OTF font import, full light/dark support, an AMOLED black mode, and an optional Kodemo-drawn title bar with modern, responsive window controls. The color popup is compact and repositions above the caret near the window edge, with a live type preview, editable HEX field, hue scrolling and preset swatches. **CSS Design Tools** (`Ctrl+Shift+D`) previews and inserts `border-radius`, `box-shadow` and `font-size` declarations with numeric pickers, a shadow preview and copy/insert actions.
 
 ### 🌍 Internationalization
 
@@ -67,7 +67,7 @@ Hover an image, SVG, video or audio file in the explorer, file picker or an edit
 
 ### 🛠️ Terminal and diagnostics
 
-Run a terminal command directly from the editor's right-click menu (selection or file path is inserted into the command line). Compiler output is parsed into **Problems**, with the error/warning count in the status bar; click a problem to jump to its file and line. If a build fails because a compiler is missing, Kodemo offers to install the matching apt package through `pkexec`, with the install streamed in the terminal. Errors and crashes have optional sound cues.
+Type any command in the built-in terminal and press Enter — `fastfetch`, `ls`, `git status`, a compiler or a script all behave like a normal shell, with history and a workspace-relative working folder. Commands can also be inserted from the editor's right-click menu (selection or file path included). Compiler and interpreter output is parsed into **Problems**, with the error/warning count in the status bar; click a problem to jump to its file and line. If a run or build fails because an executable is missing (`lua`, `node`, `gcc`, `javac`, `ruby`, `php` and many others), Kodemo offers to install the matching apt package through `pkexec`, with the install streamed in the terminal. Errors and crashes have optional sound cues.
 
 ### 🎨 Appearance and setup
 
@@ -83,7 +83,7 @@ Create an empty file and Kodemo fills in idiomatic boilerplate. One undo removes
 
 ### 🧩 Snippets
 
-Emmet-compatible (`!`, `html:5`) plus **Bootstrap 5** scaffolding: `bs5`, `bs5:navbar`, `bs5:card`, `bs5:form` and `bs5:modal`. The trigger is included in each suggestion, and the popup shows the short trigger name instead of the full snippet body, so accepting `bs5` inserts the complete starter page. File-name and path completion uses the workspace file list, and ghost suggestions don't hijack Enter — it always inserts a line break.
+Emmet-compatible (`!`, `html:5`) plus a full **Bootstrap 5** library: `bs5` for the starter page and `bs5:navbar`, `bs5:card`, `bs5:form`, `bs5:modal`, `bs5:accordion`, `bs5:alert`, `bs5:badge`, `bs5:breadcrumb`, `bs5:button`, `bs5:button-group`, `bs5:carousel`, `bs5:collapse`, `bs5:dropdown`, `bs5:list-group`, `bs5:tabs`, `bs5:offcanvas`, `bs5:pagination`, `bs5:progress`, `bs5:spinner`, `bs5:table`, `bs5:toast`, `bs5:tooltip`, `bs5:input-group`, `bs5:floating-label`, `bs5:select`, `bs5:checks`, `bs5:range`, `bs5:validation`, `bs5:placeholder`, `bs5:figure`, `bs5:ratio`, `bs5:grid`, `bs5:hero`, `bs5:sidebar` and `bs5:footer`. **Tailwind CSS** is covered by `tw`, `tw:button`, `tw:card`, `tw:navbar`, `tw:hero`, `tw:alert`, `tw:badge`, `tw:form`, `tw:modal`, `tw:grid`, `tw:table`, `tw:dropdown`, `tw:tabs` and `tw:sidebar`. The trigger is included in each suggestion, and the popup shows the short trigger name instead of the full snippet body. File-name and path completion uses the workspace file list, and ghost suggestions don't hijack Enter — it always inserts a line break.
 
 ### 🔋 Energy Saver
 
@@ -105,7 +105,7 @@ Kodemo targets machines that other IDEs have left behind.
 | GPU | OpenGL 2.0, or Mesa's software renderer |
 | Display | 1024 × 600 |
 | OS | Linux (X11; Wayland through XWayland), Windows 10, macOS 11 |
-| Libraries | `libgl1`, `libx11-6`, `libxkbcommon0`, `libfontconfig1`, `libwebkit2gtk-4.1-0`, `curl`, `yad` |
+| Libraries | `libgl1`, `libx11-6`, `libxkbcommon0`, `libfontconfig1`, `libwebkit2gtk-4.1-0`, `curl` |
 | Optional | `git` for the Git panel, `ffmpeg`/`ffprobe` for SVG and video hover previews, `mpv`/`ffplay` for video hover sound, `pw-play`/`paplay`/`aplay` for low-latency UI cues |
 
 ### Recommended
@@ -149,7 +149,7 @@ kodemo --setup --tui  # text wizard
 kodemo --no-setup     # skip the first-run check
 ```
 
-The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The post-install step also uses `yad` (or Zenity) to show **“Your setup is done!”** with Kodemi jumping (`kodemi-jump.png`).
+The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The package post-install step now launches that exact `kodemo --setup-done` window, so the `.deb` completion screen has the same 720 × 520 size, centered Kodemi artwork and type scale instead of a Yad notification with side-by-side content.
 
 Skip a model during setup and Kodemo will offer to download it the first time you enable ghost suggestions; the Instruct model can be added later from **Settings → Local AI**.
 
@@ -175,10 +175,10 @@ Linux build dependencies:
 ```sh
 sudo apt install build-essential pkg-config libgl1-mesa-dev libx11-dev \
     libxkbcommon-dev libfontconfig1-dev libwebkit2gtk-4.1-dev \
-    curl yad
+    curl
 ```
 
-The WebKitGTK, `curl` and `yad` runtime pieces are required for the embedded preview, mirror downloads and native setup dialogs. `ffmpeg`, `mpv` and `git` are optional preview/audio/source-control helpers.
+The WebKitGTK and `curl` runtime pieces are required for the embedded preview and model downloads. `ffmpeg`, `mpv` and `git` are optional preview/audio/source-control helpers.
 
 ### 2. Build
 
@@ -238,6 +238,48 @@ Cross-building is intentionally refused: the package embeds native shared librar
 
 Package contents, installation size and dependency prompts live in `packaging/debian/` (`control.in`, `postinst`, `templates`).
 
+### Portable tarball
+
+```sh
+./packaging/build-tarball.sh
+```
+
+Produces `target/kodemo-0.1.0-linux-<arch>.tar.gz` with both binaries, the license, README, desktop file, icon and the locally bundled `llama.cpp` runtime when present.
+
+### AppImage
+
+```sh
+APPIMAGETOOL=/path/to/appimagetool ./packaging/build-appimage.sh
+```
+
+Produces `target/Kodemo-0.1.0-<arch>.AppImage`. The `AppRun` launcher puts `kodemo-webview` on `KODEMO_WEBVIEW_HELPER` and keeps the helper beside the editor. `appimagetool` is a build-time tool and is not bundled.
+
+### Flatpak
+
+```sh
+./packaging/build-flatpak.sh
+flatpak install --user target/Kodemo-0.1.0-<arch>.flatpak
+```
+
+The manifest is `packaging/flatpak/dev.kodemo.Kodemo.yml` and uses the GNOME 50 runtime so WebKitGTK is the runtime copy. It needs `org.flatpak.Builder` and `org.gnome.Sdk//50` installed:
+
+```sh
+flatpak install --user flathub org.flatpak.Builder org.gnome.Sdk//50
+```
+
+The Flatpak is built from the release binaries already in `target/release/`, so run the release build first (the script does it automatically).
+
+### Release artifacts for the first Alpha
+
+The current Linux AMD64 build produces:
+
+| Artifact | Path |
+| :--- | :--- |
+| Debian package | `target/kodemo_0.1.0_amd64.deb` |
+| Portable tarball | `target/kodemo-0.1.0-linux-x86_64.tar.gz` |
+| AppImage | `target/Kodemo-0.1.0-x86_64.AppImage` |
+| Flatpak bundle | `target/Kodemo-0.1.0-x86_64.flatpak` |
+
 ---
 
 ## Configuration
@@ -250,6 +292,7 @@ Useful environment variables:
 | :--- | :--- |
 | `KODEMO_CONFIG_DIR` | Use a different settings folder (portable installs, tests) |
 | `KODEMO_WEBVIEW_HELPER` | Point at a specific `kodemo-webview` binary |
+| `KODEMO_LLAMA_SERVER` | Point at a specific `llama-server` binary (portable/AppImage builds set this) |
 | `KODEMO_SOFTWARE_CHILD` | Internal flag used by the software-rendering relaunch |
 | `LIBGL_ALWAYS_SOFTWARE=1` | Force Mesa's software renderer |
 
@@ -275,21 +318,29 @@ Kodemo releases resources when they aren't in use:
 
 ## Alpha release notes
 
-This Alpha refresh focuses on the details that make the editor feel finished:
+This first GitHub Alpha focuses on the details that make the editor feel finished:
 
-- **Preview panel** keeps a stable width until you drag its left grab strip, scrolls vertically with the wheel, and no longer grows while hovered.
+- **Responsive chrome** — the Run/Executar button measures its label, CPU/RAM and Energy Saver indicators only appear at widths that leave room for search, and window controls are drawn as modern rounded hover targets.
+- **AI sidebar** — bubbles wrap inside both side gutters, the composer stacks vertically on narrow sidebars, the send button measures its label, and Enter sends only from the focused composer.
+- **Terminal** — slides and fades with a single eased motion; arbitrary typed commands work with history, and missing interpreters/compilers trigger an apt-install prompt.
+- **Preview panel** — stable width, soft wheel scrolling, direct `file://` preview when no folder is open, and a live viewport resolution/aspect-ratio label.
 - **Editor input** accepts dead keys and composed diacritics (for example `á`, `é`, `ç`) on X11, including empty pre-edit events.
-- **Ghost autocomplete** is drawn as an opaque rounded chip with a border on one line, placed after existing text, so the preview never covers source as translucent ghost text; Tab still inserts the full multi-line suggestion.
-- **Bootstrap 5 snippets** accept the exact `bs5` trigger, include the trigger in each completion, and display readable trigger labels in the popup.
+- **Ghost autocomplete** is drawn as an opaque rounded chip with a border on one line, placed after existing text; Tab inserts the full multi-line suggestion. Repeated/echoed lines are filtered, temperature is raised for more varied next-line suggestions, and the default model is **Coder Base** rather than Instruct.
+- **Model downloads** use bartowski's Qwen 2.5 Coder 0.5B GGUF mirrors for Q4_0/Q4_K_M (the official Qwen base GGUF repo is private/401), and the Download button appears whenever the code model is absent, even if an Instruct model exists.
+- **Bootstrap 5 and Tailwind CSS snippets** cover the component libraries and display readable trigger labels in the popup.
+- **CSS Design Tools** add border-radius, box-shadow and font-size pickers with a live preview.
+- **PHP comments** (`//`, `#`, `/* */`) and HTML/CSS comment blocks are excluded from keyword highlighting.
 - **Video hover previews** play the video with ffmpeg instead of freezing on one frame, loop while hovered, and stop the decoder when the pointer leaves.
-- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically.
+- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically. The `.deb` post-install step launches that same `kodemo --setup-done` window instead of a Yad dialog, so both paths share the 720 × 520 layout and typography.
 - **UI sounds** use preloaded PCM WAV clips with low-latency players (`pw-play`, `paplay`, `aplay`, then `mpv`/`ffplay`), so success and error cues start without the previous MP3 delay.
 
 ---
 
 ## License
 
-Kodemo is dual-licensed under **MIT OR Apache-2.0**. See `LICENSE-MIT` and `LICENSE-APACHE`.
+Kodemo is **free software** licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [`LICENSE`](LICENSE).
+
+You may use, study, share and modify Kodemo under the GPL. **Proprietary use, proprietary redistribution and closed-source derivative works are not permitted.** If you distribute a modified Kodemo, you must provide its complete corresponding source under the same license.
 
 Bundled third-party assets keep their own licenses:
 

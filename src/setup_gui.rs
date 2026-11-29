@@ -507,7 +507,7 @@ impl SetupApp {
         if self.settings.find_llama_server().is_none() {
             self.queue.push_back(Task::Llama);
         }
-        if self.settings.find_model().is_none() {
+        if self.settings.find_code_model().is_none() {
             self.queue.push_back(Task::CodeModel);
         }
         if self.settings.instruct_chat && self.settings.instruct_model().is_none() {

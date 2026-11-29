@@ -277,31 +277,47 @@ impl Settings {
         self.recent_folders.truncate(12);
     }
 
-    /// Known local Qwen model locations, model path first.
-    pub fn find_model(&self) -> Option<PathBuf> {
-        // An explicitly selected model always wins, so the sidebar switcher
-        // can move between the code-only and Instruct builds.
-        if !self.ai_model_path.is_empty() && Path::new(&self.ai_model_path).is_file() {
-            return Some(PathBuf::from(&self.ai_model_path));
+    /// The code-only Coder Base model used for ghost completions. This ignores
+    /// an explicitly selected Instruct model, so the editor never silently
+    /// switches FIM generation to a chat model.
+    pub fn find_code_model(&self) -> Option<PathBuf> {
+        if !self.ai_model_path.is_empty() {
+            let selected = Path::new(&self.ai_model_path);
+            let is_instruct = selected
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_ascii_lowercase().contains("instruct"));
+            if selected.is_file() && !is_instruct {
+                return Some(selected.to_path_buf());
+            }
         }
-        // Otherwise prefer the code-only Coder model (Q4_0 by default). The
-        // Instruct build remains optional for the chat sidebar.
         let dir = home_dir().join(".local/share/kodemo/models");
         let code_only = [
             "qwen2.5-coder-0.5b-q4_0.gguf",
             "qwen2.5-coder-0.5b-q4_k_m.gguf",
         ];
-        for name in code_only {
-            let path = dir.join(name);
-            if path.is_file() {
-                return Some(path);
-            }
+        let cache = home_dir().join(".cache/kodemo/models");
+        code_only
+            .iter()
+            .map(|name| dir.join(name))
+            .chain(code_only.iter().map(|name| cache.join(name)))
+            .find(|path| path.is_file())
+    }
+
+    /// Known local Qwen model locations, model path first. Used to boot the
+    /// server, so an explicitly selected Instruct model remains available for
+    /// the chat sidebar while the code model stays the ghost default.
+    pub fn find_model(&self) -> Option<PathBuf> {
+        if !self.ai_model_path.is_empty() && Path::new(&self.ai_model_path).is_file() {
+            return Some(PathBuf::from(&self.ai_model_path));
         }
+        if let Some(code) = self.find_code_model() {
+            return Some(code);
+        }
+        let dir = home_dir().join(".local/share/kodemo/models");
         let candidates = [
             dir.join("qwen2.5-coder-0.5b-instruct-q4_0.gguf"),
             dir.join("qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"),
-            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-q4_0.gguf"),
-            home_dir().join(".cache/kodemo/models/qwen2.5-coder-0.5b-q4_k_m.gguf"),
         ];
         candidates.into_iter().find(|p| p.is_file())
     }
@@ -334,14 +350,22 @@ impl Settings {
 
     /// Known llama-server locations.
     pub fn find_llama_server(&self) -> Option<PathBuf> {
-        let candidates = [
+        let mut candidates = vec![
             PathBuf::from(&self.ai_server_path),
+            PathBuf::from(std::env::var("KODEMO_LLAMA_SERVER").unwrap_or_default()),
             home_dir().join(".local/share/kodemo/llama/llama-server"),
             home_dir().join(".local/bin/llama-server"),
             PathBuf::from("/usr/lib/kodemo/llama/llama-server"),
+            PathBuf::from("/app/lib/kodemo/llama/llama-server"),
             PathBuf::from("/usr/local/bin/llama-server"),
             PathBuf::from("/usr/bin/llama-server"),
         ];
+        // Portable tarballs keep llama.cpp beside both binaries.
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("llama/llama-server"));
+            }
+        }
         candidates
             .into_iter()
             .find(|p| !p.as_os_str().is_empty() && p.is_file())

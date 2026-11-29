@@ -64,7 +64,7 @@ fi
 
 if [ "$AI" = "true" ] && [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
     MODEL_DIR="$TARGET_HOME/.local/share/kodemo/models"
-    if ! find "$MODEL_DIR" -maxdepth 1 -name "qwen2.5-coder-0.5b-*.gguf" 2>/dev/null | grep -q .; then
+    if ! find "$MODEL_DIR" -maxdepth 1 \( -name "qwen2.5-coder-0.5b-q4_0.gguf" -o -name "qwen2.5-coder-0.5b-q4_k_m.gguf" \) 2>/dev/null | grep -q .; then
         echo "Kodemo: downloading the Qwen model ($MODEL). This can take a few minutes..."
         if ! as_user /usr/bin/kodemo --download-model "$MODEL"; then
             echo "Kodemo: the model could not be downloaded."
@@ -89,12 +89,13 @@ echo "  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~"
 printf '\033[0m'
 echo ""
 
-if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && [ -n "${DISPLAY:-}" ] \
-    && command -v yad >/dev/null 2>&1; then
+if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && [ -n "${DISPLAY:-}" ]; then
+    # Use Kodemo's own completion window. Yad renders an --image beside the
+    # text even with --image-on-top on 0.40, so the native egui screen is the
+    # only way to guarantee the same 720x520 centered layout and type scale as
+    # `kodemo --setup-done`.
     runuser -u "$TARGET_USER" -- env DISPLAY="$DISPLAY" \
-        yad --image=/usr/share/kodemo/kodemi-jump.png \
-        --title="Kodemo" --text="<b><big>Your setup is done!</big></b>\n\nKodemi is ready to jump into your first project." \
-        --button=OK:0 --center >/dev/null 2>&1 || true
+        /usr/bin/kodemo --setup-done >/dev/null 2>&1 || true
 fi
 
 db_stop || true

@@ -50,7 +50,6 @@ install -m 0755 target/release/kodemo-webview "$STAGE/usr/lib/kodemo/kodemo-webv
 install -m 0644 packaging/debian/kodemo.desktop "$STAGE/usr/share/applications/kodemo.desktop"
 install -m 0644 packaging/icons/kodemo-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/kodemo.png"
 install -m 0644 packaging/icons/kodemo-512.png "$STAGE/usr/share/icons/hicolor/512x512/apps/kodemo.png"
-install -m 0644 assets/kodemi-jump.png "$STAGE/usr/share/kodemo/kodemi-jump.png"
 
 # Bundle llama.cpp when the build machine has it (the same place Kodemo's
 # installer and release notes use). Without it the AI option stays disabled.
@@ -88,16 +87,17 @@ else
 fi
 
 cat > "$STAGE/usr/share/doc/kodemo/copyright" <<'EOF'
-Kodemo is dual-licensed under MIT OR Apache-2.0.
-See /usr/share/doc/kodemo/LICENSE-MIT and LICENSE-APACHE (copied below).
+Kodemo is free software under the GNU General Public License, version 3 only
+(GPL-3.0-only). Proprietary redistribution or proprietary derivative works are
+not permitted. See /usr/share/doc/kodemo/LICENSE.
 
-Bundled assets:
+Bundled assets keep their own licenses:
   Inter, JetBrains Mono ............ SIL Open Font License 1.1
   Space Grotesk .................... SIL Open Font License 1.1
   Phosphor Icons ................... MIT
   llama.cpp (optional) ............. MIT
 EOF
-cp LICENSE-MIT LICENSE-APACHE "$STAGE/usr/share/doc/kodemo/"
+cp LICENSE "$STAGE/usr/share/doc/kodemo/LICENSE"
 
 SIZE="$(du -sk "$STAGE" | cut -f1)"
 sed -e "s/@VERSION@/$VERSION/" -e "s/@ARCH@/$WANT_ARCH/" -e "s/@SIZE@/$SIZE/" \

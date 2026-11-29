@@ -364,7 +364,7 @@ fn apply_setup(args: &[String]) {
             crate::settings::Lang::En
         };
     }
-    if let Some(model) = settings.find_model() {
+    if let Some(model) = settings.find_code_model() {
         settings.ai_model_path = model.to_string_lossy().to_string();
     }
     match settings.save() {

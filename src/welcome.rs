@@ -13,6 +13,10 @@ const INDEX: &str = include_str!("../assets/welcome/index.html");
 const ICON: &str = include_str!("../assets/welcome/icon.svg");
 const KODEMI: &[u8] = include_bytes!("../assets/welcome/kodemi.png");
 const FAVICON: &[u8] = include_bytes!("../assets/welcome/favicon.ico");
+const SHOT_EDITOR: &[u8] = include_bytes!("../assets/welcome/screenshots/editor.png");
+const SHOT_DESIGN: &[u8] = include_bytes!("../assets/welcome/screenshots/design-tools.png");
+const SHOT_TERMINAL: &[u8] = include_bytes!("../assets/welcome/screenshots/terminal.png");
+const SHOT_WEBVIEW: &[u8] = include_bytes!("../assets/welcome/screenshots/webview.png");
 
 /// Kodemo's first-run workspace. Everything is a normal file the user can edit.
 pub fn ensure_workspace() -> PathBuf {
@@ -20,7 +24,8 @@ pub fn ensure_workspace() -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(|_| home_dir().join(".local/share"));
     let dir = base.join("kodemo/welcome");
-    let _ = fs::create_dir_all(&dir);
+    let shots = dir.join("screenshots");
+    let _ = fs::create_dir_all(&shots);
     for (name, contents) in [
         ("index.html", INDEX.as_bytes()),
         ("icon.svg", ICON.as_bytes()),
@@ -28,6 +33,17 @@ pub fn ensure_workspace() -> PathBuf {
         ("favicon.ico", FAVICON),
     ] {
         let path = dir.join(name);
+        if !path.exists() {
+            let _ = write(&path, contents);
+        }
+    }
+    for (name, contents) in [
+        ("editor.png", SHOT_EDITOR),
+        ("design-tools.png", SHOT_DESIGN),
+        ("terminal.png", SHOT_TERMINAL),
+        ("webview.png", SHOT_WEBVIEW),
+    ] {
+        let path = shots.join(name);
         if !path.exists() {
             let _ = write(&path, contents);
         }

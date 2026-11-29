@@ -174,7 +174,7 @@ impl Terminal {
             match event {
                 TermEvent::Line(line) => self.lines.push(TermLine {
                     kind: LineKind::Output,
-                    text: line,
+                    text: strip_ansi(&line),
                 }),
                 TermEvent::Finished(code) => {
                     self.running = false;
@@ -243,9 +243,17 @@ impl Terminal {
                     .font(FontId::monospace(12.0))
                     .color(palette.accent),
             );
+            // Read Enter and the history keys before the TextEdit is built.
+            // A single-line egui field consumes Enter to surrender focus, so
+            // handling it afterwards made typed commands never run.
+            let input_id = egui::Id::new("kodemo-terminal-input");
+            let focused = ui.memory(|memory| memory.has_focus(input_id));
+            let enter = focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+            let up = focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
+            let down = focused && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
             let response = ui.add(
                 TextEdit::singleline(&mut self.input)
-                    .id_salt("kodemo-terminal-input")
+                    .id(input_id)
                     .font(FontId::monospace(12.5))
                     .desired_width(f32::INFINITY)
                     .hint_text(if self.running {
@@ -263,34 +271,29 @@ impl Terminal {
             if self.running {
                 ui.spinner();
             }
-            if response.has_focus() {
-                let up = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp));
-                let down = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
-                if up || down {
-                    if !self.history.is_empty() {
-                        let next = match self.history_index {
-                            None if up => Some(self.history.len().saturating_sub(1)),
-                            Some(index) if up => Some(index.saturating_sub(1)),
-                            Some(index) if down => {
-                                if index + 1 >= self.history.len() {
-                                    None
-                                } else {
-                                    Some(index + 1)
-                                }
+            if up || down {
+                if !self.history.is_empty() {
+                    let next = match self.history_index {
+                        None if up => Some(self.history.len().saturating_sub(1)),
+                        Some(index) if up => Some(index.saturating_sub(1)),
+                        Some(index) if down => {
+                            if index + 1 >= self.history.len() {
+                                None
+                            } else {
+                                Some(index + 1)
                             }
-                            _ => None,
-                        };
-                        self.history_index = next;
-                        self.input = next
-                            .and_then(|index| self.history.get(index).cloned())
-                            .unwrap_or_default();
-                    }
+                        }
+                        _ => None,
+                    };
+                    self.history_index = next;
+                    self.input = next
+                        .and_then(|index| self.history.get(index).cloned())
+                        .unwrap_or_default();
                 }
-                let enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
-                if enter {
-                    self.run_input();
-                    response.request_focus();
-                }
+            }
+            if enter {
+                self.run_input();
+                response.request_focus();
             }
         });
     }
@@ -298,5 +301,51 @@ impl Terminal {
     #[allow(dead_code)]
     pub fn focused(&self) -> bool {
         self.has_focus
+    }
+}
+
+/// Programs such as fastfetch emit SGR colour codes even with NO_COLOR. The
+/// editor terminal renders plain text, so drop CSI/OSC control sequences
+/// instead of showing `[38;5;...m` noise after every label.
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\u{1b}' {
+            out.push(ch);
+            continue;
+        }
+        match chars.peek() {
+            Some('[') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next == '\u{7}' {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out.replace('\r', "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_ansi;
+
+    #[test]
+    fn strips_colour_and_osc_sequences() {
+        assert_eq!(strip_ansi("\u{1b}[1;32mOS\u{1b}[0m: Linux"), "OS: Linux");
+        assert_eq!(strip_ansi("\u{1b}]8;;https://x\u{7}link"), "link");
+        assert_eq!(strip_ansi("plain\r"), "plain");
     }
 }

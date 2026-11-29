@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Build a portable Kodemo .tar.gz for Linux.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+export PATH="$HOME/.cargo/bin:$PATH"
+
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+ARCH="$(uname -m)"
+NAME="kodemo-$VERSION-linux-$ARCH"
+STAGE="$ROOT/target/tar-root/$NAME"
+
+cargo build --release --offline --bins
+rm -rf "$ROOT/target/tar-root"
+install -d "$STAGE/assets"
+install -m 0755 target/release/kodemo "$STAGE/kodemo"
+install -m 0755 target/release/kodemo-webview "$STAGE/kodemo-webview"
+install -m 0644 README.md LICENSE "$STAGE/"
+install -m 0644 packaging/debian/kodemo.desktop "$STAGE/kodemo.desktop"
+install -m 0644 packaging/icons/kodemo-256.png "$STAGE/kodemo.png"
+install -m 0644 assets/kodemi-jump.png "$STAGE/assets/kodemi-jump.png"
+if [ -d "$HOME/.local/share/kodemo/llama" ]; then
+    install -d "$STAGE/llama"
+    cp -a "$HOME/.local/share/kodemo/llama/." "$STAGE/llama/"
+fi
+
+ARCHIVE="$ROOT/target/$NAME.tar.gz"
+tar -C "$ROOT/target/tar-root" -czf "$ARCHIVE" "$NAME"
+echo "Wrote $ARCHIVE"

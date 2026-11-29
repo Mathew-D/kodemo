@@ -10,23 +10,38 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const HF_CODE: &str = "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-GGUF/resolve/main/";
 const HF_INSTRUCT: &str =
     "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/";
 
-fn model_mirrors(instruct: bool, name: &str) -> Vec<String> {
-    let (hf, mirror, scope_repo) = if instruct {
-        (HF_INSTRUCT, "https://hf-mirror.com/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/", "Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF")
+/// The official Qwen organization published an Instruct GGUF for 0.5B but not
+/// a base GGUF, so the code-only FIM model comes from bartowski's conversion of
+/// Qwen/Qwen2.5-Coder-0.5B. The local filename stays Kodemo's stable name.
+fn model_mirrors(instruct: bool, name: &str, quant: &str) -> Vec<String> {
+    if instruct {
+        return vec![
+            format!("{HF_INSTRUCT}{name}"),
+            format!("https://hf-mirror.com/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/{name}"),
+            format!(
+                "https://modelscope.cn/models/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/master/{name}"
+            ),
+        ];
+    }
+    let file = if quant == "q4_0" {
+        "Qwen2.5-Coder-0.5B-Q4_0.gguf"
     } else {
-        (HF_CODE, "https://hf-mirror.com/Qwen/Qwen2.5-Coder-0.5B-GGUF/resolve/main/", "Qwen/Qwen2.5-Coder-0.5B-GGUF")
+        "Qwen2.5-Coder-0.5B-Q4_K_M.gguf"
     };
-    vec![
-        format!("{hf}{name}"),
-        format!("{mirror}{name}"),
-        format!(
-            "https://modelscope.cn/models/{scope_repo}/resolve/master/{name}"
-        ),
-    ]
+    let mut mirrors = vec![
+        format!("https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-GGUF/resolve/main/{file}"),
+        format!("https://hf-mirror.com/bartowski/Qwen2.5-Coder-0.5B-GGUF/resolve/main/{file}"),
+    ];
+    if quant != "q4_0" {
+        mirrors.push(
+            "https://huggingface.co/AIronMind/Qwen2.5-Coder-0.5B-Q4_K_M-GGUF/resolve/main/qwen2.5-coder-0.5b-q4_k_m.gguf"
+                .to_owned(),
+        );
+    }
+    mirrors
 }
 
 #[derive(Clone, Debug)]
@@ -138,7 +153,7 @@ pub fn download_model(
         }));
         return Ok(target);
     }
-    let urls = model_mirrors(instruct, &name);
+    let urls = model_mirrors(instruct, &name, quant);
     let url = fastest(&urls).ok_or_else(|| {
         "None of the Qwen mirrors answered. Check your connection or download the GGUF manually."
             .to_owned()
@@ -389,8 +404,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mirrors_have_three_options() {
-        assert_eq!(model_mirrors(false, "x.gguf").len(), 3);
-        assert!(model_mirrors(true, "x.gguf")[0].contains("Instruct"));
+    fn mirrors_cover_base_and_instruct() {
+        assert_eq!(model_mirrors(false, "x.gguf", "q4_0").len(), 2);
+        assert!(model_mirrors(false, "x.gguf", "q4_0")[0].contains("Q4_0"));
+        assert!(model_mirrors(true, "x.gguf", "q4_0")[0].contains("Instruct"));
     }
 }

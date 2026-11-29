@@ -96,6 +96,9 @@ pub struct AiEngine {
     request_start: usize,
     /// The text before the caret on its line when the request was sent.
     request_line: String,
+    /// Last completion and its start. Re-requesting at the same caret can
+    /// return the same line again; a dismissed ghost must not pop back.
+    last_completion: Option<(usize, String)>,
     request_started: Option<Instant>,
     starting_since: Option<Instant>,
     last_latency: Option<Duration>,
@@ -137,6 +140,7 @@ impl AiEngine {
             pending_seq: None,
             request_start: 0,
             request_line: String::new(),
+            last_completion: None,
             request_started: None,
             starting_since: None,
             last_latency: None,
@@ -462,17 +466,27 @@ impl AiEngine {
                                 self.last_error = None;
                                 let max_lines = 1 + self.boost as usize * 4;
                                 if let Some(text) = sanitize(&raw, max_lines) {
-                                    // A small model sometimes echoes the text
-                                    // that is already on the line; that is not
-                                    // a completion and would duplicate code.
-                                    let echoes_line = !self.request_line.is_empty()
-                                        && text
-                                            .lines()
-                                            .next()
-                                            .is_some_and(|line| {
-                                                line.trim_end() == self.request_line.trim_end()
-                                            });
-                                    if !echoes_line {
+                                    // A small model sometimes echoes the line
+                                    // already before the caret, or loops on one
+                                    // of the previous lines. Inserting those
+                                    // would duplicate code instead of helping.
+                                    let line = self.request_line.trim_end();
+                                    let echoes_line = !line.is_empty()
+                                        && text.lines().any(|suggested| {
+                                            suggested.trim_end() == line
+                                        });
+                                    // Pressing Esc and asking again at the same
+                                    // caret often produces the same ghost. Do
+                                    // not resurrect a dismissed suggestion.
+                                    let same_as_last = self
+                                        .last_completion
+                                        .as_ref()
+                                        .is_some_and(|(start, previous)| {
+                                            *start == self.request_start && previous == &text
+                                        });
+                                    if !echoes_line && !same_as_last {
+                                        self.last_completion =
+                                            Some((self.request_start, text.clone()));
                                         self.suggestion = Some(Suggestion {
                                             text,
                                             start: self.request_start,
@@ -802,8 +816,11 @@ fn completion_request(
             "<|file_sep|>",
         ]
     };
-    let temperature = if chat { 0.65 } else { 0.06 };
-    let repeat_penalty = if chat { 1.08 } else { 1.02 };
+    // FIM models become deterministic at very low temperatures and repeat the
+    // last line over and over. A little higher temperature keeps the suggestion
+    // on-topic while giving the next logical line room to vary.
+    let temperature = if chat { 0.65 } else { 0.18 };
+    let repeat_penalty = if chat { 1.08 } else { 1.08 };
     let body = if target.path.contains("api/generate") {
         json!({
             "model": model,
@@ -813,9 +830,9 @@ fn completion_request(
             "options": {
                 "num_predict": max_tokens,
                 "temperature": temperature,
-                "top_p": 0.9,
-                "top_k": 20,
-                "min_p": 0.02,
+                "top_p": 0.93,
+                "top_k": 32,
+                "min_p": 0.03,
                 "repeat_penalty": repeat_penalty,
                 "stop": stops
             }
@@ -826,7 +843,7 @@ fn completion_request(
             "prompt": prompt,
             "max_tokens": max_tokens,
             "temperature": temperature,
-            "top_p": 0.9,
+            "top_p": 0.93,
             "stream": false,
             "stop": stops
         })
@@ -835,9 +852,9 @@ fn completion_request(
             "prompt": prompt,
             "n_predict": max_tokens,
             "temperature": temperature,
-            "top_p": 0.9,
-            "top_k": 20,
-            "min_p": 0.02,
+            "top_p": 0.93,
+            "top_k": 32,
+            "min_p": 0.03,
             "repeat_penalty": repeat_penalty,
             "cache_prompt": true,
             "stream": false,
@@ -937,6 +954,7 @@ fn sanitize(raw: &str, max_lines: usize) -> Option<String> {
     // header and Markdown fences small models like to add, and never show
     // more than the requested number of lines.
     let mut kept: Vec<String> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for line in text.lines() {
         let trimmed = line.trim_start();
         if trimmed.contains("Kodemo file:") || trimmed.starts_with("```") {
@@ -951,6 +969,14 @@ fn sanitize(raw: &str, max_lines: usize) -> Option<String> {
         // line is never useful in a completion.
         let line = line.trim_end_matches([' ', '\t']);
         if kept.last().is_some_and(|previous| previous.trim() == trimmed && !trimmed.is_empty()) {
+            continue;
+        }
+        // A loop can also repeat a line that is not adjacent. Keep braces and
+        // short punctuation-only lines, but never echo a whole code statement.
+        if trimmed.len() > 4
+            && trimmed.chars().any(|ch| ch.is_alphanumeric())
+            && !seen.insert(trimmed.to_owned())
+        {
             continue;
         }
         if trimmed.starts_with("Here is") || trimmed.starts_with("Sure,") {
@@ -1076,26 +1102,49 @@ pub fn download_model_blocking(quant: &str) -> Result<PathBuf, String> {
         return Ok(target);
     }
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create the model folder: {e}"))?;
-    let url = format!(
-        "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-GGUF/resolve/main/{name}"
-    );
+    // Qwen's 0.5B base model has no official GGUF repository; bartowski
+    // publishes the conversion used by the FIM ghost-completion default.
+    let file = if quant == "q4_0" {
+        "Qwen2.5-Coder-0.5B-Q4_0.gguf"
+    } else {
+        "Qwen2.5-Coder-0.5B-Q4_K_M.gguf"
+    };
+    let mut urls = vec![
+        format!("https://huggingface.co/bartowski/Qwen2.5-Coder-0.5B-GGUF/resolve/main/{file}"),
+        format!("https://hf-mirror.com/bartowski/Qwen2.5-Coder-0.5B-GGUF/resolve/main/{file}"),
+    ];
+    if quant != "q4_0" {
+        urls.push(
+            "https://huggingface.co/AIronMind/Qwen2.5-Coder-0.5B-Q4_K_M-GGUF/resolve/main/qwen2.5-coder-0.5b-q4_k_m.gguf"
+                .to_owned(),
+        );
+    }
     let partial = target.with_extension("gguf.part");
-    let status = Command::new("curl")
-        .args([
-            "-fL",
-            "--retry",
-            "2",
-            "--connect-timeout",
-            "20",
-            "-o",
-        ])
-        .arg(&partial)
-        .arg(&url)
-        .status()
-        .map_err(|e| format!("curl is required to download the model: {e}"))?;
-    if !status.success() {
+    let mut last_error = String::new();
+    let mut downloaded = false;
+    for url in urls {
+        let status = Command::new("curl")
+            .args([
+                "-fL",
+                "--retry",
+                "2",
+                "--connect-timeout",
+                "20",
+                "-o",
+            ])
+            .arg(&partial)
+            .arg(&url)
+            .status()
+            .map_err(|e| format!("curl is required to download the model: {e}"))?;
+        if status.success() {
+            downloaded = true;
+            break;
+        }
+        last_error = format!("Model download failed ({status}) from {url}.");
         let _ = fs::remove_file(&partial);
-        return Err(format!("Model download failed ({status})."));
+    }
+    if !downloaded {
+        return Err(last_error);
     }
     if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) < 100_000_000 {
         let _ = fs::remove_file(&partial);

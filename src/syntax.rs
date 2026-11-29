@@ -415,12 +415,13 @@ fn highlight_c_like(line: &str, language: Language, state: &mut State, b: &mut B
         let ch = rest.chars().next().unwrap_or('\0');
 
         let line_comment = language.line_comment();
-        if scan_prefix(line, i, line_comment) {
+        let php = language == Language::Php;
+        if scan_prefix(line, i, line_comment) || (php && scan_prefix(line, i, "//")) {
             flush_plain(line, plain_start, i, b);
             b.push(&line[i..], Token::Comment);
             return;
         }
-        if line_comment == "//" && scan_prefix(line, i, "/*") {
+        if (line_comment == "//" || php) && scan_prefix(line, i, "/*") {
             flush_plain(line, plain_start, i, b);
             if let Some(end) = line[i + 2..].find("*/") {
                 let end = i + 2 + end + 2;
@@ -1595,6 +1596,27 @@ mod tests {
         assert_eq!(Language::Ruby.comment_affixes(), ("# ", ""));
         assert_eq!(Language::CSharp.comment_affixes(), ("// ", ""));
         assert_eq!(Language::Assembly.comment_affixes(), ("; ", ""));
+    }
+
+    #[test]
+    fn php_comment_styles_hide_keywords() {
+        let palette = builtin("Kodemo Dark").unwrap();
+        let text = "<?php\n// echo if\n# echo else\n/* if while */\n$answer = 42;";
+        let job = highlight(
+            text,
+            Language::Php,
+            FontId::monospace(14.0),
+            f32::INFINITY,
+            &palette,
+        );
+        for comment in ["// echo if", "# echo else", "/* if while */"] {
+            let section = job
+                .sections
+                .iter()
+                .find(|section| job.text[section.byte_range.clone()].contains(comment))
+                .expect(comment);
+            assert_eq!(section.format.color, palette.syntax_comment, "{comment}");
+        }
     }
 
     #[test]

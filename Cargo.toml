@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Kodemo — a native Rust IDE for modest machines"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-only"
 authors = ["Kodemo contributors"]
 default-run = "kodemo"
 

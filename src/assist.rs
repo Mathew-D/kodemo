@@ -88,7 +88,7 @@ pub fn snippet_at_cursor(text: &str, cursor: usize) -> Option<WordContext> {
         }
     }
     let prefix = &text[start_byte..byte];
-    if !prefix.starts_with("bs5") {
+    if !prefix.starts_with("bs5") && !prefix.starts_with("tw") && !prefix.starts_with("tailwind") {
         return None;
     }
     Some(WordContext {
@@ -137,12 +137,16 @@ pub fn path_at_cursor(text: &str, cursor: usize) -> Option<WordContext> {
 
 pub fn snippet_completions(prefix: &str, limit: usize) -> Vec<CompletionItem> {
     let mut items = Vec::new();
-    for (trigger, body) in BOOTSTRAP_SNIPPETS {
+    for (trigger, body) in BOOTSTRAP_SNIPPETS.iter().chain(TAILWIND_SNIPPETS) {
         if trigger.starts_with(prefix) {
             items.push(CompletionItem {
                 text: (*body).to_owned(),
                 label: Some((*trigger).to_owned()),
-                detail: "snippet",
+                detail: if trigger.starts_with("tw") || trigger.starts_with("tailwind") {
+                    "tailwind"
+                } else {
+                    "snippet"
+                },
                 keyword: false,
             });
         }
@@ -220,6 +224,383 @@ const BOOTSTRAP_SNIPPETS: &[(&str, &str)] = &[
     </div>
   </div>
 </div>"##,
+    ),
+    (
+        "bs5:accordion",
+        r##"<div class="accordion" id="faqAccordion">
+  <div class="accordion-item">
+    <h2 class="accordion-header">
+      <button class="accordion-button" type="button" data-bs-toggle="collapse" data-bs-target="#faqOne" aria-expanded="true">Question one</button>
+    </h2>
+    <div id="faqOne" class="accordion-collapse collapse show" data-bs-parent="#faqAccordion">
+      <div class="accordion-body">Answer one.</div>
+    </div>
+  </div>
+</div>"##,
+    ),
+    (
+        "bs5:alert",
+        r##"<div class="alert alert-primary alert-dismissible fade show" role="alert">
+  A simple primary alert with <a href="#" class="alert-link">a link</a>.
+  <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+</div>"##,
+    ),
+    (
+        "bs5:badge",
+        r##"<h1>Example heading <span class="badge text-bg-secondary">New</span></h1>"##,
+    ),
+    (
+        "bs5:breadcrumb",
+        r##"<nav aria-label="breadcrumb">
+  <ol class="breadcrumb">
+    <li class="breadcrumb-item"><a href="#">Home</a></li>
+    <li class="breadcrumb-item"><a href="#">Library</a></li>
+    <li class="breadcrumb-item active" aria-current="page">Data</li>
+  </ol>
+</nav>"##,
+    ),
+    (
+        "bs5:button",
+        r##"<button type="button" class="btn btn-primary">Primary</button>
+<button type="button" class="btn btn-outline-secondary">Outline</button>"##,
+    ),
+    (
+        "bs5:button-group",
+        r##"<div class="btn-group" role="group" aria-label="Basic example">
+  <button type="button" class="btn btn-primary">Left</button>
+  <button type="button" class="btn btn-primary">Middle</button>
+  <button type="button" class="btn btn-primary">Right</button>
+</div>"##,
+    ),
+    (
+        "bs5:carousel",
+        r##"<div id="heroCarousel" class="carousel slide" data-bs-ride="carousel">
+  <div class="carousel-inner">
+    <div class="carousel-item active"><img src="https://picsum.photos/1200/500" class="d-block w-100" alt="First slide"></div>
+    <div class="carousel-item"><img src="https://picsum.photos/1200/501" class="d-block w-100" alt="Second slide"></div>
+  </div>
+  <button class="carousel-control-prev" type="button" data-bs-target="#heroCarousel" data-bs-slide="prev"><span class="carousel-control-prev-icon"></span></button>
+  <button class="carousel-control-next" type="button" data-bs-target="#heroCarousel" data-bs-slide="next"><span class="carousel-control-next-icon"></span></button>
+</div>"##,
+    ),
+    (
+        "bs5:collapse",
+        r##"<p><button class="btn btn-primary" data-bs-toggle="collapse" data-bs-target="#moreInfo">Toggle details</button></p>
+<div class="collapse" id="moreInfo"><div class="card card-body">Hidden content.</div></div>"##,
+    ),
+    (
+        "bs5:dropdown",
+        r##"<div class="dropdown">
+  <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">Actions</button>
+  <ul class="dropdown-menu">
+    <li><a class="dropdown-item" href="#">Edit</a></li>
+    <li><a class="dropdown-item" href="#">Duplicate</a></li>
+    <li><hr class="dropdown-divider"></li>
+    <li><a class="dropdown-item text-danger" href="#">Delete</a></li>
+  </ul>
+</div>"##,
+    ),
+    (
+        "bs5:list-group",
+        r##"<ul class="list-group">
+  <li class="list-group-item active">First item</li>
+  <li class="list-group-item">Second item</li>
+  <li class="list-group-item">Third item</li>
+</ul>"##,
+    ),
+    (
+        "bs5:tabs",
+        r##"<ul class="nav nav-tabs" id="editorTabs" role="tablist">
+  <li class="nav-item" role="presentation"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabOne" type="button">Home</button></li>
+  <li class="nav-item" role="presentation"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabTwo" type="button">Profile</button></li>
+</ul>
+<div class="tab-content border border-top-0 p-3">
+  <div class="tab-pane fade show active" id="tabOne">Home content.</div>
+  <div class="tab-pane fade" id="tabTwo">Profile content.</div>
+</div>"##,
+    ),
+    (
+        "bs5:offcanvas",
+        r##"<button class="btn btn-primary" data-bs-toggle="offcanvas" data-bs-target="#sidePanel">Open panel</button>
+<div class="offcanvas offcanvas-start" tabindex="-1" id="sidePanel">
+  <div class="offcanvas-header"><h2 class="offcanvas-title">Menu</h2><button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button></div>
+  <div class="offcanvas-body">Panel content.</div>
+</div>"##,
+    ),
+    (
+        "bs5:pagination",
+        r##"<nav aria-label="Page navigation">
+  <ul class="pagination">
+    <li class="page-item disabled"><a class="page-link" href="#">Previous</a></li>
+    <li class="page-item active"><a class="page-link" href="#">1</a></li>
+    <li class="page-item"><a class="page-link" href="#">2</a></li>
+    <li class="page-item"><a class="page-link" href="#">Next</a></li>
+  </ul>
+</nav>"##,
+    ),
+    (
+        "bs5:progress",
+        r##"<div class="progress" role="progressbar" aria-label="Progress" aria-valuenow="65" aria-valuemin="0" aria-valuemax="100">
+  <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: 65%">65%</div>
+</div>"##,
+    ),
+    (
+        "bs5:spinner",
+        r##"<div class="spinner-border text-primary" role="status"><span class="visually-hidden">Loading…</span></div>"##,
+    ),
+    (
+        "bs5:table",
+        r##"<div class="table-responsive">
+  <table class="table table-striped table-hover align-middle">
+    <thead><tr><th scope="col">#</th><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
+    <tbody><tr><th scope="row">1</th><td>Ada</td><td><span class="badge text-bg-success">Active</span></td></tr></tbody>
+  </table>
+</div>"##,
+    ),
+    (
+        "bs5:toast",
+        r##"<div class="toast-container position-fixed bottom-0 end-0 p-3">
+  <div class="toast show" role="alert" aria-live="assertive" aria-atomic="true">
+    <div class="toast-header"><strong class="me-auto">Kodemo</strong><small>now</small><button type="button" class="btn-close" data-bs-dismiss="toast"></button></div>
+    <div class="toast-body">Saved successfully.</div>
+  </div>
+</div>"##,
+    ),
+    (
+        "bs5:tooltip",
+        r##"<button type="button" class="btn btn-secondary" data-bs-toggle="tooltip" data-bs-title="Tooltip text">Hover me</button>"##,
+    ),
+    (
+        "bs5:input-group",
+        r##"<div class="input-group mb-3">
+  <span class="input-group-text">@</span>
+  <input type="text" class="form-control" placeholder="Username">
+  <button class="btn btn-outline-secondary" type="button">Search</button>
+</div>"##,
+    ),
+    (
+        "bs5:floating-label",
+        r##"<div class="form-floating mb-3">
+  <input type="email" class="form-control" id="floatingEmail" placeholder="name@example.com">
+  <label for="floatingEmail">Email address</label>
+</div>"##,
+    ),
+    (
+        "bs5:select",
+        r##"<select class="form-select" aria-label="Choose a language">
+  <option selected>Choose a language</option>
+  <option value="html">HTML</option>
+  <option value="css">CSS</option>
+  <option value="js">JavaScript</option>
+</select>"##,
+    ),
+    (
+        "bs5:checks",
+        r##"<div class="form-check"><input class="form-check-input" type="checkbox" id="checkOne" checked><label class="form-check-label" for="checkOne">Check me</label></div>
+<div class="form-check form-switch"><input class="form-check-input" type="checkbox" role="switch" id="switchOne"><label class="form-check-label" for="switchOne">Enable notifications</label></div>"##,
+    ),
+    (
+        "bs5:range",
+        r##"<label for="volume" class="form-label">Volume</label>
+<input type="range" class="form-range" id="volume" min="0" max="100" value="50">"##,
+    ),
+    (
+        "bs5:validation",
+        r##"<form class="row g-3 needs-validation" novalidate>
+  <div class="col-md-6">
+    <label for="city" class="form-label">City</label>
+    <input type="text" class="form-control" id="city" required>
+    <div class="valid-feedback">Looks good.</div>
+    <div class="invalid-feedback">Please provide a city.</div>
+  </div>
+  <div class="col-12"><button class="btn btn-primary" type="submit">Submit</button></div>
+</form>"##,
+    ),
+    (
+        "bs5:placeholder",
+        r##"<div class="card" aria-hidden="true">
+  <div class="card-body">
+    <h5 class="card-title placeholder-glow"><span class="placeholder col-6"></span></h5>
+    <p class="card-text placeholder-glow"><span class="placeholder col-7"></span> <span class="placeholder col-4"></span></p>
+  </div>
+</div>"##,
+    ),
+    (
+        "bs5:figure",
+        r##"<figure class="figure">
+  <img src="https://picsum.photos/400/250" class="figure-img img-fluid rounded" alt="A placeholder">
+  <figcaption class="figure-caption">A caption for the image.</figcaption>
+</figure>"##,
+    ),
+    (
+        "bs5:ratio",
+        r##"<div class="ratio ratio-16x9">
+  <iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ" title="Video" allowfullscreen></iframe>
+</div>"##,
+    ),
+    (
+        "bs5:grid",
+        r##"<div class="container text-center">
+  <div class="row row-cols-1 row-cols-md-3 g-3">
+    <div class="col"><div class="border rounded p-4">One</div></div>
+    <div class="col"><div class="border rounded p-4">Two</div></div>
+    <div class="col"><div class="border rounded p-4">Three</div></div>
+  </div>
+</div>"##,
+    ),
+    (
+        "bs5:hero",
+        r##"<section class="px-4 py-5 text-center bg-body-tertiary">
+  <div class="container py-5">
+    <h1 class="display-5 fw-bold">Build something bold</h1>
+    <p class="lead mx-auto" style="max-width: 42rem;">A short, clear pitch for your project.</p>
+    <a class="btn btn-primary btn-lg" href="#">Get started</a>
+  </div>
+</section>"##,
+    ),
+    (
+        "bs5:sidebar",
+        r##"<div class="d-flex flex-column flex-shrink-0 p-3 bg-body-tertiary" style="width: 260px; min-height: 100vh;">
+  <a href="#" class="d-flex align-items-center mb-3 text-decoration-none"><span class="fs-5 fw-semibold">Kodemo</span></a>
+  <hr>
+  <ul class="nav nav-pills flex-column mb-auto">
+    <li class="nav-item"><a href="#" class="nav-link active">Home</a></li>
+    <li class="nav-item"><a href="#" class="nav-link text-body-emphasis">Projects</a></li>
+  </ul>
+</div>"##,
+    ),
+    (
+        "bs5:footer",
+        r##"<footer class="d-flex flex-wrap justify-content-between align-items-center py-3 my-4 border-top">
+  <p class="col-md-4 mb-0 text-body-secondary">© 2026 Kodemo</p>
+  <ul class="nav col-md-4 justify-content-end"><li class="nav-item"><a class="nav-link px-2" href="#">Privacy</a></li></ul>
+</footer>"##,
+    ),
+];
+
+const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
+    (
+        "tw",
+        r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tailwind page</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased">
+  <main class="mx-auto max-w-3xl px-6 py-16">
+    <h1 class="text-4xl font-bold tracking-tight">Hello, Tailwind!</h1>
+    <p class="mt-3 text-slate-400">Utility-first styling without leaving the document.</p>
+  </main>
+</body>
+</html>"##,
+    ),
+    (
+        "tw:button",
+        r##"<button class="rounded-lg bg-indigo-500 px-4 py-2 font-medium text-white transition hover:bg-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400">Save changes</button>"##,
+    ),
+    (
+        "tw:card",
+        r##"<article class="max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-xl">
+  <h2 class="text-lg font-semibold text-white">Card title</h2>
+  <p class="mt-2 text-sm leading-6 text-slate-400">A short description for this card.</p>
+</article>"##,
+    ),
+    (
+        "tw:navbar",
+        r##"<nav class="sticky top-0 z-10 border-b border-slate-800 bg-slate-950/80 backdrop-blur">
+  <div class="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+    <a href="#" class="font-semibold text-white">Brand</a>
+    <div class="flex items-center gap-6 text-sm text-slate-300"><a href="#" class="hover:text-white">Docs</a><a href="#" class="hover:text-white">Pricing</a></div>
+  </div>
+</nav>"##,
+    ),
+    (
+        "tw:hero",
+        r##"<section class="mx-auto max-w-4xl px-6 py-24 text-center">
+  <span class="rounded-full bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">New release</span>
+  <h1 class="mt-6 text-5xl font-bold tracking-tight text-white">Build something bold</h1>
+  <p class="mx-auto mt-4 max-w-xl text-lg text-slate-400">A short, clear pitch for your project.</p>
+  <a href="#" class="mt-8 inline-block rounded-lg bg-indigo-500 px-5 py-3 font-medium text-white hover:bg-indigo-400">Get started</a>
+</section>"##,
+    ),
+    (
+        "tw:alert",
+        r##"<div class="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-amber-200">
+  <span class="font-semibold">Heads up:</span><p class="text-sm">This action cannot be undone.</p>
+</div>"##,
+    ),
+    (
+        "tw:badge",
+        r##"<span class="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">Active</span>"##,
+    ),
+    (
+        "tw:form",
+        r##"<form class="mx-auto max-w-md space-y-4">
+  <div>
+    <label for="tw-email" class="mb-1 block text-sm font-medium text-slate-300">Email</label>
+    <input id="tw-email" type="email" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100 placeholder:text-slate-500 focus:border-indigo-400 focus:outline-none" placeholder="name@example.com">
+  </div>
+  <button class="w-full rounded-lg bg-indigo-500 px-4 py-2 font-medium text-white hover:bg-indigo-400">Submit</button>
+</form>"##,
+    ),
+    (
+        "tw:modal",
+        r##"<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+  <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+    <h2 class="text-lg font-semibold text-white">Dialog title</h2>
+    <p class="mt-2 text-sm text-slate-400">Dialog content.</p>
+    <div class="mt-6 flex justify-end gap-3"><button class="rounded-lg px-4 py-2 text-sm text-slate-300 hover:bg-slate-800">Cancel</button><button class="rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white">Confirm</button></div>
+  </div>
+</div>"##,
+    ),
+    (
+        "tw:grid",
+        r##"<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+  <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">One</div>
+  <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">Two</div>
+  <div class="rounded-xl border border-slate-800 bg-slate-900 p-5">Three</div>
+</div>"##,
+    ),
+    (
+        "tw:table",
+        r##"<div class="overflow-hidden rounded-xl border border-slate-800">
+  <table class="w-full text-left text-sm">
+    <thead class="bg-slate-900 text-slate-400"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Status</th></tr></thead>
+    <tbody class="divide-y divide-slate-800"><tr><td class="px-4 py-3">Ada</td><td class="px-4 py-3 text-emerald-300">Active</td></tr></tbody>
+  </table>
+</div>"##,
+    ),
+    (
+        "tw:dropdown",
+        r##"<div class="relative inline-block">
+  <button class="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-200 hover:bg-slate-800">Options</button>
+  <div class="absolute right-0 z-20 mt-2 w-44 rounded-lg border border-slate-700 bg-slate-900 p-1 shadow-xl">
+    <a href="#" class="block rounded-md px-3 py-2 text-sm text-slate-300 hover:bg-slate-800">Edit</a>
+    <a href="#" class="block rounded-md px-3 py-2 text-sm text-rose-300 hover:bg-slate-800">Delete</a>
+  </div>
+</div>"##,
+    ),
+    (
+        "tw:tabs",
+        r##"<div class="border-b border-slate-800">
+  <nav class="flex gap-6 text-sm">
+    <button class="border-b-2 border-indigo-400 pb-3 font-medium text-white">Overview</button>
+    <button class="pb-3 text-slate-400 hover:text-white">Activity</button>
+  </nav>
+</div>"##,
+    ),
+    (
+        "tw:sidebar",
+        r##"<aside class="flex min-h-screen w-64 flex-col border-r border-slate-800 bg-slate-950 p-4">
+  <a href="#" class="px-2 text-lg font-semibold text-white">Kodemo</a>
+  <nav class="mt-6 space-y-1 text-sm">
+    <a href="#" class="block rounded-lg bg-indigo-500/10 px-3 py-2 font-medium text-indigo-300">Home</a>
+    <a href="#" class="block rounded-lg px-3 py-2 text-slate-400 hover:bg-slate-900 hover:text-white">Projects</a>
+  </nav>
+</aside>"##,
     ),
 ];
 
@@ -1304,6 +1685,19 @@ mod tests {
         assert!(narrowed
             .iter()
             .all(|item| item.label.as_deref().is_some_and(|label| label.starts_with("bs5:"))));
+    }
+
+    #[test]
+    fn tailwind_trigger_offers_utility_snippets() {
+        let items = snippet_completions("tw", 8);
+        assert_eq!(items.first().and_then(|item| item.label.as_deref()), Some("tw"));
+        assert!(items.iter().any(|item| item.label.as_deref() == Some("tw:card")));
+        assert!(items.iter().any(|item| item.detail == "tailwind"));
+        let narrowed = snippet_completions("tw:", 50);
+        assert!(narrowed.len() >= 10);
+        assert!(narrowed
+            .iter()
+            .all(|item| item.label.as_deref().is_some_and(|label| label.starts_with("tw:"))));
     }
 
     #[test]
