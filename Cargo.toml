@@ -6,14 +6,14 @@ rust-version = "1.85"
 description = "Kodemo — a native Rust IDE for modest machines"
 license = "GPL-3.0-only"
 authors = ["Kodemo contributors"]
-default-run = "kodemo"
+default-run = "Kodemo"
 
 [[bin]]
-name = "kodemo"
+name = "Kodemo"
 path = "src/main.rs"
 
 [[bin]]
-name = "kodemo-webview"
+name = "Kodemo-WebView"
 path = "src/bin/kodemo_webview.rs"
 
 [patch.crates-io]

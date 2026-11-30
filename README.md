@@ -149,7 +149,7 @@ kodemo --setup --tui  # text wizard
 kodemo --no-setup     # skip the first-run check
 ```
 
-The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The package post-install step now launches that exact `kodemo --setup-done` window, so the `.deb` completion screen has the same 720 × 520 size, centered Kodemi artwork and type scale instead of a Yad notification with side-by-side content.
+The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The package post-install step now launches that exact `Kodemo --setup-done` window, so the `.deb` completion screen has the same 720 × 520 size, centered Kodemi artwork and type scale instead of a Yad notification with side-by-side content.
 
 Skip a model during setup and Kodemo will offer to download it the first time you enable ghost suggestions; the Instruct model can be added later from **Settings → Local AI**.
 
@@ -192,26 +192,26 @@ The `--offline` flag is supported and recommended for reproducible builds; delet
 
 Binaries land in `target/release/`:
 
-- `kodemo` — the editor;
-- `kodemo-webview` — the WebKit helper (optional at runtime).
+- `Kodemo` — the editor;
+- `Kodemo-WebView` — the WebKit helper (optional at runtime).
 
 Run it:
 
 ```sh
-./target/release/kodemo
-./target/release/kodemo ~/projects/my-app
+./target/release/Kodemo
+./target/release/Kodemo ~/projects/my-app
 ```
 
 If the GPU driver refuses to create a context, Kodemo relaunches itself with Mesa's software rasterizer. Force it with:
 
 ```sh
-kodemo --software
+Kodemo --software
 ```
 
 For a complete option list, including model download commands and the setup wizards:
 
 ```sh
-kodemo --help
+Kodemo --help
 ```
 
 ### 3. Test
@@ -252,7 +252,7 @@ Produces `target/kodemo-0.1.0-linux-<arch>.tar.gz` with both binaries, the licen
 APPIMAGETOOL=/path/to/appimagetool ./packaging/build-appimage.sh
 ```
 
-Produces `target/Kodemo-0.1.0-<arch>.AppImage`. The `AppRun` launcher puts `kodemo-webview` on `KODEMO_WEBVIEW_HELPER` and keeps the helper beside the editor. `appimagetool` is a build-time tool and is not bundled.
+Produces `target/Kodemo-0.1.0-<arch>.AppImage`. The `AppRun` launcher puts `Kodemo-WebView` on `KODEMO_WEBVIEW_HELPER` and keeps the helper beside the editor. `appimagetool` is a build-time tool and is not bundled.
 
 ### Flatpak
 
@@ -261,7 +261,7 @@ Produces `target/Kodemo-0.1.0-<arch>.AppImage`. The `AppRun` launcher puts `kode
 flatpak install --user target/Kodemo-0.1.0-<arch>.flatpak
 ```
 
-The manifest is `packaging/flatpak/dev.kodemo.Kodemo.yml` and uses the GNOME 50 runtime so WebKitGTK is the runtime copy. It needs `org.flatpak.Builder` and `org.gnome.Sdk//50` installed:
+The manifest is `packaging/flatpak/io.github.miguel04685.Kodemo.yml` (app ID `io.github.miguel04685.Kodemo`) and uses the GNOME 50 runtime so WebKitGTK is the runtime copy. It needs `org.flatpak.Builder` and `org.gnome.Sdk//50` installed:
 
 ```sh
 flatpak install --user flathub org.flatpak.Builder org.gnome.Sdk//50
@@ -291,7 +291,7 @@ Useful environment variables:
 | Variable | Effect |
 | :--- | :--- |
 | `KODEMO_CONFIG_DIR` | Use a different settings folder (portable installs, tests) |
-| `KODEMO_WEBVIEW_HELPER` | Point at a specific `kodemo-webview` binary |
+| `KODEMO_WEBVIEW_HELPER` | Point at a specific `Kodemo-WebView` binary |
 | `KODEMO_LLAMA_SERVER` | Point at a specific `llama-server` binary (portable/AppImage builds set this) |
 | `KODEMO_SOFTWARE_CHILD` | Internal flag used by the software-rendering relaunch |
 | `LIBGL_ALWAYS_SOFTWARE=1` | Force Mesa's software renderer |
@@ -331,7 +331,7 @@ This first GitHub Alpha focuses on the details that make the editor feel finishe
 - **CSS Design Tools** add border-radius, box-shadow and font-size pickers with a live preview.
 - **PHP comments** (`//`, `#`, `/* */`) and HTML/CSS comment blocks are excluded from keyword highlighting.
 - **Video hover previews** play the video with ffmpeg instead of freezing on one frame, loop while hovered, and stop the decoder when the pointer leaves.
-- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically. The `.deb` post-install step launches that same `kodemo --setup-done` window instead of a Yad dialog, so both paths share the 720 × 520 layout and typography.
+- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically. The `.deb` post-install step launches that same `Kodemo --setup-done` window instead of a Yad dialog, so both paths share the 720 × 520 layout and typography.
 - **UI sounds** use preloaded PCM WAV clips with low-latency players (`pw-play`, `paplay`, `aplay`, then `mpv`/`ffplay`), so success and error cues start without the previous MP3 delay.
 
 ---

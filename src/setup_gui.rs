@@ -28,6 +28,7 @@ struct SetupApp {
     current: Option<(Task, InstallJob)>,
     error: Option<String>,
     started: bool,
+    step_changed_at: std::time::Instant,
 }
 
 pub fn run() {
@@ -60,6 +61,7 @@ pub fn run() {
                 current: None,
                 error: None,
                 started: false,
+                step_changed_at: std::time::Instant::now(),
             }))
         }),
     );
@@ -97,6 +99,13 @@ impl eframe::App for SetupApp {
                                 .max_height(body_height)
                                 .auto_shrink([false, false])
                                 .show(ui, |ui| {
+                                    // Fade each step in instead of swapping
+                                    // cards abruptly.
+                                    let elapsed = self.step_changed_at.elapsed().as_secs_f32();
+                                    if elapsed < 0.2 {
+                                        ui.set_opacity((elapsed / 0.2).clamp(0.0, 1.0));
+                                        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                                    }
                                     ui.add_space(6.0);
                                     match self.step {
                                         0 => self.appearance(ui, &palette),
@@ -421,13 +430,9 @@ impl SetupApp {
                             .strong()
                             .color(palette.fg),
                     );
-                    ui.add_space(5.0);
-                    ui.add(
-                        egui::ProgressBar::new(job.progress)
-                            .desired_width(ui.available_width())
-                            .fill(palette.accent)
-                            .show_percentage(),
-                    );
+                    ui.add_space(6.0);
+                    gradient_progress(ui, job.progress, palette);
+                    ui.add_space(3.0);
                     ui.label(
                         RichText::new(&job.message)
                             .size(10.2)
@@ -556,7 +561,7 @@ impl SetupApp {
                 }
                 Task::InstructModel => {
                     self.settings.instruct_chat = true;
-                    self.settings.ai_model_path = path.to_string_lossy().to_string();
+                    self.settings.chat_model_path = path.to_string_lossy().to_string();
                 }
             },
             Err(err) => {
@@ -584,12 +589,14 @@ impl SetupApp {
                                 .size(11.0),
                         )
                         .fill(palette.panel_alt)
-                        .corner_radius(6.0)
-                        .min_size(Vec2::new(92.0, 32.0)),
+                        .stroke(Stroke::new(1.0_f32, palette.border_strong))
+                        .corner_radius(8.0)
+                        .min_size(Vec2::new(96.0, 34.0)),
                     )
                     .clicked()
                 {
                     self.step -= 1;
+                    self.step_changed_at = std::time::Instant::now();
                     if self.step < 2 {
                         self.started = false;
                         self.queue.clear();
@@ -627,12 +634,14 @@ impl SetupApp {
                                     .color(palette.accent_fg),
                             )
                             .fill(palette.accent)
-                            .corner_radius(6.0)
-                            .min_size(Vec2::new(130.0, 34.0)),
+                            .stroke(Stroke::new(1.0_f32, theme::alpha(Color32::WHITE, 55)))
+                            .corner_radius(8.0)
+                            .min_size(Vec2::new(134.0, 36.0)),
                         )
                         .clicked()
                     {
                         self.step += 1;
+                        self.step_changed_at = std::time::Instant::now();
                         if self.step == 2 {
                             self.started = false;
                         }
@@ -644,6 +653,48 @@ impl SetupApp {
         });
         ui.add_space(12.0);
     }
+}
+
+fn gradient_progress(ui: &mut egui::Ui, fraction: f32, palette: &theme::ThemePalette) {
+    let width = ui.available_width().max(120.0);
+    let (track, _) = ui.allocate_exact_size(Vec2::new(width, 14.0), egui::Sense::hover());
+    ui.painter().rect_filled(track, 7.0, palette.panel_alt);
+    let fraction = fraction.clamp(0.0, 1.0);
+    let filled = track.width() * fraction;
+    if filled > 0.5 {
+        let segments = 64usize;
+        for index in 0..segments {
+            let t = index as f32 / segments as f32;
+            let start = track.left() + filled * t;
+            let end = track.left() + filled * (index + 1) as f32 / segments as f32;
+            let color = if t < 0.5 {
+                mix_color(palette.accent, palette.info, t * 2.0)
+            } else {
+                mix_color(palette.info, palette.success, (t - 0.5) * 2.0)
+            };
+            ui.painter().rect_filled(
+                egui::Rect::from_min_max(
+                    egui::pos2(start, track.top()),
+                    egui::pos2(end + 0.5, track.bottom()),
+                ),
+                0.0,
+                color,
+            );
+        }
+    }
+    ui.painter().text(
+        track.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{:.0}%", fraction * 100.0),
+        FontId::proportional(9.0),
+        palette.fg,
+    );
+}
+
+fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
 fn card(
@@ -719,6 +770,7 @@ struct DoneApp {
     jump: Option<egui::TextureHandle>,
     opened: bool,
     error: Option<String>,
+    started: std::time::Instant,
 }
 
 impl eframe::App for DoneApp {
@@ -728,6 +780,37 @@ impl eframe::App for DoneApp {
             .frame(Frame::NONE.fill(palette))
             .show(ctx, |ui| {
                 ui.painter().rect_filled(ui.max_rect(), 0.0, palette);
+                let time = self.started.elapsed().as_secs_f32();
+                let screen = ui.max_rect();
+                for index in 0..48 {
+                    let seed = (index as f32 * 12.9898 + 78.233).sin() * 43758.5453;
+                    let seed = seed - seed.floor();
+                    let seed2 = (index as f32 * 39.346 + 11.135).sin() * 24634.6345;
+                    let seed2 = seed2 - seed2.floor();
+                    let x = screen.left() + seed * screen.width();
+                    let y = screen.top() + seed2 * screen.height() * 0.82 + 28.0;
+                    let twinkle = (time * 1.8 + index as f32 * 0.7).sin() * 0.5 + 0.5;
+                    let radius = 1.0 + twinkle * 2.2;
+                    let color = Color32::from_rgba_unmultiplied(
+                        if index % 3 == 0 { 103 } else { 255 },
+                        if index % 3 == 0 { 232 } else { 255 },
+                        255,
+                        (35.0 + twinkle * 170.0) as u8,
+                    );
+                    ui.painter().circle_filled(egui::pos2(x, y), radius, color);
+                    if index % 9 == 0 {
+                        let arm = radius * 2.4;
+                        ui.painter().line_segment(
+                            [egui::pos2(x - arm, y), egui::pos2(x + arm, y)],
+                            Stroke::new(1.0_f32, color),
+                        );
+                        ui.painter().line_segment(
+                            [egui::pos2(x, y - arm), egui::pos2(x, y + arm)],
+                            Stroke::new(1.0_f32, color),
+                        );
+                    }
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(32));
                 let width = (ctx.screen_rect().width() - 48.0).min(520.0).max(220.0);
                 egui::Area::new(egui::Id::new("kodemo-done-content"))
                     .order(egui::Order::Foreground)
@@ -836,6 +919,7 @@ pub fn run_done() {
                 ),
                 opened: false,
                 error: None,
+                started: std::time::Instant::now(),
             }))
         }),
     );

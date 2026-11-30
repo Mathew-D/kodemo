@@ -5,8 +5,12 @@ use crate::settings::home_dir;
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug)]
+static LAST_CUE: Mutex<Option<(Sound, Instant)>> = Mutex::new(None);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sound {
     Success,
     Error,
@@ -40,15 +44,29 @@ pub fn preload() {
 }
 
 pub fn play(sound: Sound) {
+    // Overlapping player processes were the source of the audible crack when
+    // an error and a success cue landed together. Debounce identical cues and
+    // serialize the short spawn window across all cue types.
+    let now = Instant::now();
+    let Ok(mut last) = LAST_CUE.lock() else {
+        return;
+    };
+    if last.is_some_and(|(previous, at)| {
+        previous == sound && now.duration_since(at) < Duration::from_millis(120)
+    }) {
+        return;
+    }
+    *last = Some((sound, now));
+    drop(last);
     let Ok(path) = materialize(sound) else {
         return;
     };
     // pw-play/paplay/aplay start in a few milliseconds for PCM and request a
     // small device latency. The decoder players stay as a last resort.
     let players: &[(&str, &[&str])] = &[
-        ("pw-play", &["--latency", "20ms"]),
-        ("paplay", &["--latency-msec=25"]),
-        ("aplay", &["-q", "-B", "50000"]),
+        ("pw-play", &["--latency", "40ms"]),
+        ("paplay", &["--latency-msec=40"]),
+        ("aplay", &["-q", "-B", "80000"]),
         ("mpv", &["--no-video", "--really-quiet", "--no-terminal"]),
         ("ffplay", &["-nodisp", "-autoexit", "-loglevel", "quiet"]),
     ];

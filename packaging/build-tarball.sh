@@ -14,15 +14,19 @@ STAGE="$ROOT/target/tar-root/$NAME"
 cargo build --release --offline --bins
 rm -rf "$ROOT/target/tar-root"
 install -d "$STAGE/assets"
-install -m 0755 target/release/kodemo "$STAGE/kodemo"
-install -m 0755 target/release/kodemo-webview "$STAGE/kodemo-webview"
+install -m 0755 target/release/Kodemo "$STAGE/Kodemo"
+install -m 0755 target/release/Kodemo-WebView "$STAGE/Kodemo-WebView"
 install -m 0644 README.md LICENSE "$STAGE/"
 install -m 0644 packaging/debian/kodemo.desktop "$STAGE/kodemo.desktop"
 install -m 0644 packaging/icons/kodemo-256.png "$STAGE/kodemo.png"
 install -m 0644 assets/kodemi-jump.png "$STAGE/assets/kodemi-jump.png"
-if [ -d "$HOME/.local/share/kodemo/llama" ]; then
+LLAMA_DIR="$HOME/.local/share/kodemo/llama"
+if [ ! -x "$LLAMA_DIR/llama-server" ] && [ -x "$ROOT/target/deb-root/usr/lib/kodemo/llama/llama-server" ]; then
+    LLAMA_DIR="$ROOT/target/deb-root/usr/lib/kodemo/llama"
+fi
+if [ -d "$LLAMA_DIR" ]; then
     install -d "$STAGE/llama"
-    cp -a "$HOME/.local/share/kodemo/llama/." "$STAGE/llama/"
+    cp -a "$LLAMA_DIR/." "$STAGE/llama/"
 fi
 
 ARCHIVE="$ROOT/target/$NAME.tar.gz"

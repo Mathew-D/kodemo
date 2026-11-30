@@ -24,7 +24,7 @@ flatpak run org.flatpak.Builder \
     --arch="$ARCH" \
     --repo="$REPO" \
     "$BUILD" \
-    packaging/flatpak/dev.kodemo.Kodemo.yml
+    packaging/flatpak/io.github.miguel04685.Kodemo.yml
 
-flatpak build-bundle "$REPO" "$OUTPUT" dev.kodemo.Kodemo
+flatpak build-bundle "$REPO" "$OUTPUT" io.github.miguel04685.Kodemo
 echo "Wrote $OUTPUT"

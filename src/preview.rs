@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 const IMAGE_DELAY: Duration = Duration::from_millis(170);
-const AUDIO_DELAY: Duration = Duration::from_millis(90);
+const AUDIO_DELAY: Duration = Duration::from_millis(25);
 const IMAGE_BOX: Vec2 = Vec2::new(320.0, 240.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,9 +301,9 @@ impl HoverPreview {
             Some((_, size, _, _)) => {
                 let scale = (size.x / IMAGE_BOX.x).max(size.y / IMAGE_BOX.y).max(1.0);
                 let fitted = size / scale;
-                (fitted.x.max(286.0) + 18.0, fitted.y + 72.0)
+                ((fitted.x + 18.0).max(120.0), fitted.y + 68.0)
             }
-            None => (286.0, loading.then_some(96.0).unwrap_or(80.0)),
+            None => (240.0, loading.then_some(96.0).unwrap_or(80.0)),
         };
         let pos = float_pos(ctx, row, width, height);
         egui::Area::new(Id::new("kodemo-hover-image"))
@@ -730,6 +730,18 @@ impl HoverPreview {
     }
 }
 
+/// Decode a still frame for the in-editor media viewer. Audio has no frame.
+pub fn load_still(path: &Path, kind: Kind) -> Option<(Vec<u8>, usize, usize, usize, usize)> {
+    let decoded = decode_preview(path, kind).ok()?;
+    Some((
+        decoded.pixels,
+        decoded.width,
+        decoded.height,
+        decoded.original_width,
+        decoded.original_height,
+    ))
+}
+
 fn decode_preview(path: &Path, kind: Kind) -> Result<DecodedImage, String> {
     let modified = fs::metadata(path).ok().and_then(|m| m.modified().ok());
     let (bytes, original_width, original_height) = match kind {
@@ -932,7 +944,7 @@ fn float_pos(ctx: &egui::Context, row: Rect, width: f32, height: f32) -> Pos2 {
     Pos2::new(x, y)
 }
 
-fn popup_frame(palette: &ThemePalette) -> egui::Frame {
+pub fn popup_frame(palette: &ThemePalette) -> egui::Frame {
     egui::Frame::NONE
         .fill(palette.panel)
         .stroke(Stroke::new(1.0_f32, palette.border_strong))
@@ -946,7 +958,7 @@ fn popup_frame(palette: &ThemePalette) -> egui::Frame {
         })
 }
 
-fn draw_waveform(ui: &mut egui::Ui, path: &Path, palette: &ThemePalette, playing: bool, width: f32) {
+pub fn draw_waveform(ui: &mut egui::Ui, path: &Path, palette: &ThemePalette, playing: bool, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 20.0), egui::Sense::hover());
     let bars = 34usize;
     let gap = 2.0;
@@ -979,7 +991,7 @@ fn file_name(path: &Path) -> String {
         .to_owned()
 }
 
-fn format_size(bytes: u64) -> String {
+pub fn format_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     const MB: f64 = KB * 1024.0;
     let value = bytes as f64;

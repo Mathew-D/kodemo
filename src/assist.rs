@@ -9,6 +9,7 @@
 //! they cost nothing at startup beyond the bytes in the binary, and they make
 //! the popup useful long before the local AI has warmed up.
 
+use crate::settings::Lang;
 use crate::syntax::Language;
 use crate::util;
 use std::collections::HashSet;
@@ -88,7 +89,11 @@ pub fn snippet_at_cursor(text: &str, cursor: usize) -> Option<WordContext> {
         }
     }
     let prefix = &text[start_byte..byte];
-    if !prefix.starts_with("bs5") && !prefix.starts_with("tw") && !prefix.starts_with("tailwind") {
+    if !prefix.starts_with("bs5")
+        && !prefix.starts_with("tw")
+        && !prefix.starts_with("tailwind")
+        && !prefix.starts_with("html5")
+    {
         return None;
     }
     Some(WordContext {
@@ -135,15 +140,21 @@ pub fn path_at_cursor(text: &str, cursor: usize) -> Option<WordContext> {
     })
 }
 
-pub fn snippet_completions(prefix: &str, limit: usize) -> Vec<CompletionItem> {
+pub fn snippet_completions(prefix: &str, limit: usize, lang: Lang) -> Vec<CompletionItem> {
     let mut items = Vec::new();
-    for (trigger, body) in BOOTSTRAP_SNIPPETS.iter().chain(TAILWIND_SNIPPETS) {
+    for (trigger, body) in BOOTSTRAP_SNIPPETS
+        .iter()
+        .chain(TAILWIND_SNIPPETS)
+        .chain(HTML5_SNIPPETS)
+    {
         if trigger.starts_with(prefix) {
             items.push(CompletionItem {
-                text: (*body).to_owned(),
-                label: Some((*trigger).to_owned()),
+                text: localize_snippet(body, lang),
+                label: Some(snippet_label(trigger, lang)),
                 detail: if trigger.starts_with("tw") || trigger.starts_with("tailwind") {
                     "tailwind"
+                } else if lang.is_pt() {
+                    "trecho"
                 } else {
                     "snippet"
                 },
@@ -157,6 +168,116 @@ pub fn snippet_completions(prefix: &str, limit: usize) -> Vec<CompletionItem> {
     items
 }
 
+fn snippet_label(trigger: &str, lang: Lang) -> String {
+    if !lang.is_pt() {
+        return trigger.to_owned();
+    }
+    let Some((prefix, name)) = trigger.split_once(':') else {
+        return trigger.to_owned();
+    };
+    let translated = match name {
+        "navbar" => "navegação",
+        "card" => "cartão",
+        "form" => "formulário",
+        "modal" => "modal",
+        "accordion" => "acordeão",
+        "alert" => "alerta",
+        "badge" => "selo",
+        "breadcrumb" => "trilha",
+        "button" => "botão",
+        "button-group" => "grupo de botões",
+        "carousel" => "carrossel",
+        "collapse" => "recolher",
+        "dropdown" => "menu suspenso",
+        "list-group" => "lista",
+        "tabs" => "abas",
+        "offcanvas" => "painel lateral",
+        "pagination" => "paginação",
+        "progress" => "progresso",
+        "spinner" => "carregando",
+        "table" => "tabela",
+        "toast" => "notificação",
+        "tooltip" => "dica",
+        "input-group" => "grupo de entrada",
+        "floating-label" => "rótulo flutuante",
+        "select" => "seleção",
+        "checks" => "caixas de seleção",
+        "range" => "intervalo",
+        "validation" => "validação",
+        "placeholder" => "esqueleto",
+        "figure" => "figura",
+        "ratio" => "proporção",
+        "grid" => "grade",
+        "hero" => "destaque",
+        "sidebar" => "barra lateral",
+        "footer" => "rodapé",
+        "navbar-offcanvas" => "navegação lateral",
+        "button-loading" => "botão carregando",
+        _ => name,
+    };
+    format!("{prefix}:{name} · {translated}")
+}
+
+fn localize_snippet(body: &str, lang: Lang) -> String {
+    if !lang.is_pt() {
+        return body.to_owned();
+    }
+    body.replace("Card title", "Título do cartão")
+        .replace("A short description for this card.", "Uma descrição curta para este cartão.")
+        .replace("Submit", "Enviar")
+        .replace("Email address", "Endereço de e-mail")
+        .replace("Email", "E-mail")
+        .replace("Username", "Nome de usuário")
+        .replace("Name", "Nome")
+        .replace("Home", "Início")
+        .replace("About", "Sobre")
+        .replace("Projects", "Projetos")
+        .replace("Open", "Abrir")
+        .replace("Close", "Fechar")
+        .replace("Save changes", "Salvar alterações")
+        .replace("Search", "Buscar")
+        .replace("Loading…", "Carregando…")
+        .replace("Choose a language", "Escolha um idioma")
+        .replace("Enable notifications", "Ativar notificações")
+        .replace("Privacy", "Privacidade")
+        .replace("Volume", "Volume")
+        .replace("Question one", "Pergunta um")
+        .replace("Answer one.", "Resposta um.")
+        .replace("Panel content.", "Conteúdo do painel.")
+        .replace("Home content.", "Conteúdo inicial.")
+        .replace("Profile content.", "Conteúdo do perfil.")
+        .replace("A caption for the image.", "Legenda da imagem.")
+        .replace("Build something bold", "Construa algo marcante")
+        .replace("Get started", "Começar")
+        .replace("A short, clear pitch for your project.", "Uma apresentação curta e clara do seu projeto.")
+        .replace("Utility-first styling without leaving the document.", "Estilo utilitário sem sair do documento.")
+        .replace("Hello, world!", "Olá, mundo!")
+        .replace("Hello, Bootstrap 5!", "Olá, Bootstrap 5!")
+        .replace("Hello, Tailwind!", "Olá, Tailwind!")
+}
+
+const HTML5_SNIPPETS: &[(&str, &str)] = &[(
+    "html5",
+    r##"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New page</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    * { margin: 0; padding: 0; min-width: 0; }
+    html { view-transition: auto; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Hello, world!</h1>
+  </main>
+</body>
+</html>"##,
+)];
+
 const BOOTSTRAP_SNIPPETS: &[(&str, &str)] = &[
     (
         "bs5",
@@ -166,6 +287,7 @@ const BOOTSTRAP_SNIPPETS: &[(&str, &str)] = &[
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bootstrap page</title>
+  <style>*, *::before, *::after { box-sizing: border-box; } * { margin: 0; padding: 0; min-width: 0; } html { view-transition: auto; }</style>
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
 </head>
 <body>
@@ -476,6 +598,106 @@ const BOOTSTRAP_SNIPPETS: &[(&str, &str)] = &[
   <ul class="nav col-md-4 justify-content-end"><li class="nav-item"><a class="nav-link px-2" href="#">Privacy</a></li></ul>
 </footer>"##,
     ),
+    (
+        "bs5:navbar-offcanvas",
+        r##"<nav class="navbar bg-body-tertiary">
+  <div class="container-fluid">
+    <a class="navbar-brand" href="#">Kodemo</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="offcanvas" data-bs-target="#navbarMenu" aria-controls="navbarMenu" aria-label="Toggle navigation">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="offcanvas offcanvas-end" tabindex="-1" id="navbarMenu">
+      <div class="offcanvas-header"><h5 class="offcanvas-title">Menu</h5><button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button></div>
+      <div class="offcanvas-body">
+        <ul class="navbar-nav justify-content-end flex-grow-1 pe-3">
+          <li class="nav-item"><a class="nav-link active" href="#">Home</a></li>
+          <li class="nav-item"><a class="nav-link" href="#">About</a></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</nav>"##,
+    ),
+    (
+        "bs5:list",
+        r##"<div class="list-group">
+  <a href="#" class="list-group-item list-group-item-action active" aria-current="true">First item</a>
+  <a href="#" class="list-group-item list-group-item-action">Second item</a>
+  <a href="#" class="list-group-item list-group-item-action disabled" aria-disabled="true">Third item</a>
+</div>"##,
+    ),
+    (
+        "bs5:inline-form",
+        r##"<form class="row row-cols-lg-auto g-3 align-items-center">
+  <div class="col-12"><label class="visually-hidden" for="searchInline">Search</label><input type="search" class="form-control" id="searchInline" placeholder="Search"></div>
+  <div class="col-12"><button type="submit" class="btn btn-primary">Search</button></div>
+</form>"##,
+    ),
+    (
+        "bs5:radio",
+        r##"<div class="form-check"><input class="form-check-input" type="radio" name="plan" id="planFree" checked><label class="form-check-label" for="planFree">Free</label></div>
+<div class="form-check"><input class="form-check-input" type="radio" name="plan" id="planPro"><label class="form-check-label" for="planPro">Pro</label></div>"##,
+    ),
+    (
+        "bs5:file",
+        r##"<div class="mb-3">
+  <label for="projectFile" class="form-label">Upload a file</label>
+  <input class="form-control" type="file" id="projectFile">
+</div>"##,
+    ),
+    (
+        "bs5:floating-textarea",
+        r##"<div class="form-floating">
+  <textarea class="form-control" placeholder="Leave a note here" id="note" style="height: 120px"></textarea>
+  <label for="note">Your note</label>
+</div>"##,
+    ),
+    (
+        "bs5:popover",
+        r##"<button type="button" class="btn btn-secondary" data-bs-toggle="popover" data-bs-title="Quick help" data-bs-content="Explain a feature right where it is needed.">Show popover</button>"##,
+    ),
+    (
+        "bs5:sticky-header",
+        r##"<header class="sticky-top py-3 bg-body border-bottom">
+  <div class="container d-flex flex-wrap align-items-center justify-content-between">
+    <a href="#" class="h5 mb-0 text-decoration-none">Kodemo</a>
+    <nav class="nav"><a class="nav-link" href="#">Docs</a><a class="nav-link" href="#">Github</a></nav>
+  </div>
+</header>"##,
+    ),
+    (
+        "bs5:button-loading",
+        r##"<button class="btn btn-primary" type="button" disabled>
+  <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+  <span role="status">Loading…</span>
+</button>"##,
+    ),
+    (
+        "bs5:modal-form",
+        r##"<div class="modal fade" id="editModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog"><div class="modal-content">
+    <form>
+      <div class="modal-header"><h1 class="modal-title fs-5">Edit profile</h1><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body"><div class="mb-3"><label for="displayName" class="form-label">Name</label><input class="form-control" id="displayName" required></div></div>
+      <div class="modal-footer"><button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button><button type="submit" class="btn btn-primary">Save changes</button></div>
+    </form>
+  </div></div>
+</div>"##,
+    ),
+    (
+        "bs5:timeline",
+        r##"<ol class="list-group list-group-numbered">
+  <li class="list-group-item d-flex justify-content-between align-items-start"><div class="ms-2 me-auto"><div class="fw-bold">Project created</div>Initial scaffold</div><span class="badge text-bg-primary rounded-pill">1</span></li>
+  <li class="list-group-item d-flex justify-content-between align-items-start"><div class="ms-2 me-auto"><div class="fw-bold">First deploy</div>Published to production</div><span class="badge text-bg-primary rounded-pill">2</span></li>
+</ol>"##,
+    ),
+    (
+        "bs5:dashboard-card",
+        r##"<div class="card"><div class="card-body d-flex align-items-center gap-3">
+  <div class="rounded-circle bg-primary-subtle text-primary d-flex align-items-center justify-content-center" style="width: 46px; height: 46px">◆</div>
+  <div><div class="text-body-secondary small">Monthly revenue</div><div class="fs-4 fw-semibold">€ 12,480</div></div>
+</div></div>"##,
+    ),
 ];
 
 const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
@@ -487,6 +709,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Tailwind page</title>
+  <style>*, *::before, *::after { box-sizing: border-box; } * { margin: 0; padding: 0; min-width: 0; } html { view-transition: auto; }</style>
   <script src="https://cdn.tailwindcss.com"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 antialiased">
@@ -601,6 +824,80 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
     <a href="#" class="block rounded-lg px-3 py-2 text-slate-400 hover:bg-slate-900 hover:text-white">Projects</a>
   </nav>
 </aside>"##,
+    ),
+    (
+        "tw:navbar",
+        r##"<header class="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
+  <nav class="mx-auto flex max-w-6xl items-center justify-between px-6 py-4">
+    <a href="#" class="text-lg font-semibold tracking-tight text-white">Kodemo</a>
+    <div class="flex items-center gap-6 text-sm text-slate-300">
+      <a href="#" class="hover:text-white">Home</a><a href="#" class="hover:text-white">About</a>
+      <a href="#" class="rounded-lg bg-indigo-500 px-4 py-2 font-medium text-white hover:bg-indigo-400">Open</a>
+    </div>
+  </nav>
+</header>"##,
+    ),
+    (
+        "tw:hero",
+        r##"<section class="mx-auto flex max-w-4xl flex-col items-center px-6 py-24 text-center">
+  <span class="rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">New release</span>
+  <h1 class="mt-6 text-5xl font-bold tracking-tight text-white">Build something bold</h1>
+  <p class="mt-4 max-w-xl text-lg text-slate-400">A short, clear pitch for your project.</p>
+  <div class="mt-8 flex gap-3"><a href="#" class="rounded-xl bg-indigo-500 px-5 py-3 font-medium text-white">Get started</a><a href="#" class="rounded-xl border border-slate-700 px-5 py-3 text-slate-300">Learn more</a></div>
+</section>"##,
+    ),
+    (
+        "tw:form",
+        r##"<form class="mx-auto max-w-md space-y-5 rounded-2xl border border-slate-800 bg-slate-900 p-6">
+  <h2 class="text-xl font-semibold text-white">Create account</h2>
+  <label class="block text-sm text-slate-300">Name<input type="text" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-indigo-400" required></label>
+  <label class="block text-sm text-slate-300">Email<input type="email" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-indigo-400" required></label>
+  <button class="w-full rounded-lg bg-indigo-500 px-4 py-2 font-medium text-white hover:bg-indigo-400">Submit</button>
+</form>"##,
+    ),
+    (
+        "tw:modal",
+        r##"<div class="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
+  <div role="dialog" aria-modal="true" class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+    <div class="flex items-start justify-between"><h2 class="text-lg font-semibold text-white">Confirm action</h2><button class="text-slate-400 hover:text-white">×</button></div>
+    <p class="mt-2 text-sm text-slate-400">This change can be undone later.</p>
+    <div class="mt-6 flex justify-end gap-3"><button class="rounded-lg px-4 py-2 text-slate-300 hover:bg-slate-800">Close</button><button class="rounded-lg bg-indigo-500 px-4 py-2 text-white">Open</button></div>
+  </div>
+</div>"##,
+    ),
+    (
+        "tw:table",
+        r##"<div class="overflow-hidden rounded-xl border border-slate-800">
+  <table class="w-full text-left text-sm"><thead class="bg-slate-900 text-slate-400"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Status</th></tr></thead>
+  <tbody class="divide-y divide-slate-800 text-slate-300"><tr><td class="px-4 py-3">Ada</td><td class="px-4 py-3"><span class="rounded-full bg-emerald-500/10 px-2 py-1 text-xs text-emerald-300">Active</span></td></tr></tbody></table>
+</div>"##,
+    ),
+    (
+        "tw:alert",
+        r##"<div role="alert" class="flex items-start gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm text-amber-200"><span>!</span><div><b class="block font-semibold">Heads up</b>Review this setting before continuing.</div></div>"##,
+    ),
+    (
+        "tw:pricing",
+        r##"<div class="grid max-w-4xl gap-6 md:grid-cols-2">
+  <article class="rounded-2xl border border-slate-800 bg-slate-900 p-6"><h2 class="font-semibold text-white">Starter</h2><p class="mt-2 text-3xl font-bold text-white">€0<span class="text-sm font-normal text-slate-400">/mo</span></p><a href="#" class="mt-6 block rounded-lg border border-slate-700 py-2 text-center text-sm text-slate-200">Get started</a></article>
+  <article class="rounded-2xl border border-indigo-400/40 bg-indigo-500/10 p-6"><h2 class="font-semibold text-white">Pro</h2><p class="mt-2 text-3xl font-bold text-white">€12<span class="text-sm font-normal text-slate-400">/mo</span></p><a href="#" class="mt-6 block rounded-lg bg-indigo-500 py-2 text-center text-sm font-medium text-white">Get started</a></article>
+</div>"##,
+    ),
+    (
+        "tw:footer",
+        r##"<footer class="border-t border-slate-800 py-8 text-sm text-slate-400"><div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-6"><p>© 2026 Kodemo</p><nav class="flex gap-5"><a href="#" class="hover:text-white">Privacy</a><a href="#" class="hover:text-white">Github</a></nav></div></footer>"##,
+    ),
+    (
+        "tw:feature-grid",
+        r##"<section class="mx-auto grid max-w-5xl gap-5 px-6 py-16 sm:grid-cols-2 lg:grid-cols-3">
+  <article class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><div class="text-2xl">◆</div><h2 class="mt-3 font-semibold text-white">Fast</h2><p class="mt-1 text-sm text-slate-400">Native rendering keeps the interface responsive.</p></article>
+  <article class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><div class="text-2xl">✦</div><h2 class="mt-3 font-semibold text-white">Focused</h2><p class="mt-1 text-sm text-slate-400">Only the tools you need, close at hand.</p></article>
+  <article class="rounded-2xl border border-slate-800 bg-slate-900/60 p-5"><div class="text-2xl">◇</div><h2 class="mt-3 font-semibold text-white">Local</h2><p class="mt-1 text-sm text-slate-400">Your code never leaves the machine.</p></article>
+</section>"##,
+    ),
+    (
+        "tw:avatar",
+        r##"<div class="flex items-center gap-3"><div class="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-indigo-400 to-sky-500 font-semibold text-white">A</div><div><p class="text-sm font-medium text-white">Ada Lovelace</p><p class="text-xs text-slate-400">Engineer</p></div></div>"##,
     ),
 ];
 
@@ -1674,13 +1971,13 @@ mod tests {
 
     #[test]
     fn bootstrap_trigger_offers_the_full_page_and_readable_labels() {
-        let items = snippet_completions("bs5", 8);
+        let items = snippet_completions("bs5", 8, Lang::En);
         assert_eq!(items.first().and_then(|item| item.label.as_deref()), Some("bs5"));
         assert!(items.iter().any(|item| item.label.as_deref() == Some("bs5:navbar")));
         assert!(items
             .iter()
             .all(|item| item.text.contains("<!DOCTYPE html>") || item.text.starts_with('<')));
-        let narrowed = snippet_completions("bs5:", 8);
+        let narrowed = snippet_completions("bs5:", 8, Lang::En);
         assert!(narrowed.len() >= 4);
         assert!(narrowed
             .iter()
@@ -1688,12 +1985,20 @@ mod tests {
     }
 
     #[test]
+    fn snippets_follow_the_portuguese_locale() {
+        let items = snippet_completions("bs5:card", 4, Lang::Pt);
+        assert!(!items.is_empty());
+        assert!(items[0].label.as_deref().unwrap().contains("cartão"));
+        assert!(items[0].text.contains("Título do cartão"));
+    }
+
+    #[test]
     fn tailwind_trigger_offers_utility_snippets() {
-        let items = snippet_completions("tw", 8);
+        let items = snippet_completions("tw", 8, Lang::En);
         assert_eq!(items.first().and_then(|item| item.label.as_deref()), Some("tw"));
         assert!(items.iter().any(|item| item.label.as_deref() == Some("tw:card")));
         assert!(items.iter().any(|item| item.detail == "tailwind"));
-        let narrowed = snippet_completions("tw:", 50);
+        let narrowed = snippet_completions("tw:", 50, Lang::En);
         assert!(narrowed.len() >= 10);
         assert!(narrowed
             .iter()

@@ -45,8 +45,8 @@ install -d "$STAGE/DEBIAN" \
     "$STAGE/usr/share/kodemo" \
     "$STAGE/usr/share/doc/kodemo"
 
-install -m 0755 target/release/kodemo "$STAGE/usr/bin/kodemo"
-install -m 0755 target/release/kodemo-webview "$STAGE/usr/lib/kodemo/kodemo-webview"
+install -m 0755 target/release/Kodemo "$STAGE/usr/bin/Kodemo"
+install -m 0755 target/release/Kodemo-WebView "$STAGE/usr/lib/kodemo/Kodemo-WebView"
 install -m 0644 packaging/debian/kodemo.desktop "$STAGE/usr/share/applications/kodemo.desktop"
 install -m 0644 packaging/icons/kodemo-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/kodemo.png"
 install -m 0644 packaging/icons/kodemo-512.png "$STAGE/usr/share/icons/hicolor/512x512/apps/kodemo.png"

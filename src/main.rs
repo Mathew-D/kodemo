@@ -16,6 +16,7 @@ mod i18n;
 mod icons;
 mod installer;
 mod native_picker;
+mod php_server;
 mod preview;
 mod preview_server;
 mod run;
@@ -83,7 +84,14 @@ fn main() {
     if let Some(index) = args.iter().position(|arg| arg == "--download-model") {
         let quant = args.get(index + 1).map(String::as_str).unwrap_or("q4_0");
         match ai::download_model_blocking(quant) {
-            Ok(path) => println!("Kodemo: model installed at {}", path.display()),
+            Ok(path) => {
+                settings.ai_model_path = path.to_string_lossy().to_string();
+                if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                    settings.ai_model = name.to_owned();
+                }
+                let _ = settings.save();
+                println!("Kodemo: model installed at {}", path.display());
+            }
             Err(err) => {
                 eprintln!("Kodemo: {err}");
                 std::process::exit(1);
@@ -94,7 +102,12 @@ fn main() {
     if let Some(index) = args.iter().position(|arg| arg == "--download-instruct") {
         let quant = args.get(index + 1).map(String::as_str).unwrap_or("q4_0");
         match ai::download_instruct_model_blocking(quant) {
-            Ok(path) => println!("Kodemo: model installed at {}", path.display()),
+            Ok(path) => {
+                settings.instruct_chat = true;
+                settings.chat_model_path = path.to_string_lossy().to_string();
+                let _ = settings.save();
+                println!("Kodemo: chat model installed at {}", path.display());
+            }
             Err(err) => {
                 eprintln!("Kodemo: {err}");
                 std::process::exit(1);
@@ -203,7 +216,7 @@ fn main() {
                  software renderer (libgl1-mesa-dri)."
             );
             run_error_window(&format!(
-                "Kodemo could not open its window.\n\n{reason}\n\nTry `kodemo --software`, or install libgl1-mesa-dri."
+                "Kodemo could not open its window.\n\n{reason}\n\nTry `Kodemo --software`, or install libgl1-mesa-dri."
             ));
             std::process::exit(1);
         }

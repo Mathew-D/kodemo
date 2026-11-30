@@ -112,6 +112,11 @@ fn html_sample(lang: &str) -> String {
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>My page</title>
+  <style>
+    *, *::before, *::after {{ box-sizing: border-box; }}
+    * {{ margin: 0; padding: 0; min-width: 0; }}
+    html {{ view-transition: auto; }}
+  </style>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>

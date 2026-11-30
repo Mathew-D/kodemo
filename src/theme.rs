@@ -101,8 +101,10 @@ pub fn resolve(settings: &Settings) -> ThemePalette {
 
 pub fn builtin(name: &str) -> Option<ThemePalette> {
     Some(match name {
-        "Kodemo Dark" | "Dark+" => kodemo_dark(),
-        "Kodemo Light" | "Light+" => kodemo_light(),
+        "Kodemo Dark" => kodemo_dark(),
+        "Kodemo Light" => kodemo_light(),
+        "Dark+" => dark_plus(),
+        "Light+" => light_plus(),
         "Gruvbox Dark" => gruvbox_dark(),
         "Gruvbox Light" => gruvbox_light(),
         "Monokai" => monokai(),
@@ -122,23 +124,23 @@ pub fn builtin(name: &str) -> Option<ThemePalette> {
 fn kodemo_dark() -> ThemePalette {
     ThemePalette {
         dark: true,
-        bg: c(0x1e1e1e),
-        panel: c(0x252526),
-        panel_alt: c(0x2d2d30),
-        editor: c(0x1e1e1e),
-        titlebar: c(0x181818),
-        statusbar: c(0x007acc),
-        activity: c(0x333333),
-        activity_fg: c(0xffffff),
-        border: c(0x2b2b2b),
-        border_strong: c(0x454545),
-        fg: c(0xcccccc),
-        fg_muted: c(0x9d9d9d),
-        fg_faint: c(0x6f6f6f),
-        accent: c(0x007acc),
-        accent_fg: c(0xffffff),
-        hover: c(0x2a2d2e),
-        selection: c(0x264f78),
+        bg: c(0x121620),
+        panel: c(0x171d29),
+        panel_alt: c(0x1f2735),
+        editor: c(0x121620),
+        titlebar: c(0x0d1118),
+        statusbar: c(0x0e7490),
+        activity: c(0x0d1118),
+        activity_fg: c(0xe2e8f0),
+        border: c(0x232c3b),
+        border_strong: c(0x334155),
+        fg: c(0xe2e8f0),
+        fg_muted: c(0x94a3b8),
+        fg_faint: c(0x64748b),
+        accent: c(0x22d3ee),
+        accent_fg: c(0x081018),
+        hover: c(0x223047),
+        selection: c(0x164e63),
         active_line: Color32::from_rgba_premultiplied(255, 255, 255, 10),
         gutter: c(0x858585),
         input_bg: c(0x3c3c3c),
@@ -171,20 +173,20 @@ fn kodemo_dark() -> ThemePalette {
 fn kodemo_light() -> ThemePalette {
     ThemePalette {
         dark: false,
-        bg: c(0xffffff),
-        panel: c(0xf3f3f3),
-        panel_alt: c(0xe8e8e8),
-        editor: c(0xffffff),
-        titlebar: c(0xf8f8f8),
-        statusbar: c(0x007acc),
-        activity: c(0xf8f8f8),
-        activity_fg: c(0x424242),
-        border: c(0xe5e5e5),
-        border_strong: c(0xcecece),
-        fg: c(0x333333),
-        fg_muted: c(0x717171),
-        fg_faint: c(0xa0a0a0),
-        accent: c(0x005fb8),
+        bg: c(0xf6f7f9),
+        panel: c(0xeef1f4),
+        panel_alt: c(0xe2e7ed),
+        editor: c(0xf6f7f9),
+        titlebar: c(0xeef1f4),
+        statusbar: c(0x0e7490),
+        activity: c(0xeef1f4),
+        activity_fg: c(0x334155),
+        border: c(0xdbe2ea),
+        border_strong: c(0xc3cedb),
+        fg: c(0x1e293b),
+        fg_muted: c(0x526277),
+        fg_faint: c(0x7c8ba1),
+        accent: c(0x0e7490),
         accent_fg: c(0xffffff),
         hover: c(0xe8e8e8),
         selection: c(0xadd6ff),
@@ -215,6 +217,59 @@ fn kodemo_light() -> ThemePalette {
         syntax_property: c(0x001080),
         syntax_constant: c(0x0070c1),
     }
+}
+
+/// GitHub's high-contrast Dark+: deeper than Kodemo Dark, with a nearly
+/// black editor and a brighter control accent.
+fn dark_plus() -> ThemePalette {
+    let mut palette = kodemo_dark();
+    palette.dark = true;
+    palette.bg = c(0x050507);
+    palette.panel = c(0x0a0a0d);
+    palette.panel_alt = c(0x141418);
+    palette.editor = c(0x050507);
+    palette.titlebar = c(0x000000);
+    palette.statusbar = c(0x0a3048);
+    palette.activity = c(0x000000);
+    palette.border = c(0x1d1d22);
+    palette.border_strong = c(0x34343c);
+    palette.fg = c(0xf2f4f8);
+    palette.fg_muted = c(0xb4bcc8);
+    palette.fg_faint = c(0x7d8797);
+    palette.accent = c(0x3b9eff);
+    palette.accent_fg = c(0xffffff);
+    palette.hover = c(0x1a1a20);
+    palette.selection = c(0x0b4f7a);
+    palette.input_bg = c(0x121216);
+    palette.tab_active = c(0x050507);
+    palette.tab_inactive = c(0x0a0a0d);
+    palette
+}
+
+/// GitHub's crisp Light+: brighter than Kodemo Light, with minimal grey tint.
+fn light_plus() -> ThemePalette {
+    let mut palette = kodemo_light();
+    palette.dark = false;
+    palette.bg = c(0xffffff);
+    palette.panel = c(0xffffff);
+    palette.panel_alt = c(0xf3f5f8);
+    palette.editor = c(0xffffff);
+    palette.titlebar = c(0xffffff);
+    palette.statusbar = c(0x0969da);
+    palette.activity = c(0xffffff);
+    palette.border = c(0xeaeef2);
+    palette.border_strong = c(0xd0d7de);
+    palette.fg = c(0x111418);
+    palette.fg_muted = c(0x4d5560);
+    palette.fg_faint = c(0x88929e);
+    palette.accent = c(0x0969da);
+    palette.accent_fg = c(0xffffff);
+    palette.hover = c(0xf6f8fa);
+    palette.selection = c(0xb6d8ff);
+    palette.input_bg = c(0xffffff);
+    palette.tab_active = c(0xffffff);
+    palette.tab_inactive = c(0xf6f8fa);
+    palette
 }
 
 fn gruvbox_dark() -> ThemePalette {
@@ -1234,14 +1289,17 @@ pub fn install_fonts_with_family(
     mono_size: f32,
     family: &str,
 ) {
-    install_fonts_with_options(ctx, ui_size, mono_size, family, None);
+    install_fonts_with_options(ctx, ui_size, mono_size, family, family, None);
 }
 
+/// Install the UI and editor families independently. `editor_family` uses the
+/// same bundled families, but defaults to JetBrains Mono.
 pub fn install_fonts_with_options(
     ctx: &egui::Context,
     ui_size: f32,
     mono_size: f32,
     family: &str,
+    editor_family: &str,
     custom: Option<&std::path::Path>,
 ) {
     let defaults = FontDefinitions::default();
@@ -1309,15 +1367,18 @@ pub fn install_fonts_with_options(
             vec!["kodemo-custom".to_owned(), "kodemo-ui".to_owned()],
         );
     }
-    let ui_font = if fonts.font_data.contains_key("kodemo-custom") {
-        "kodemo-custom"
-    } else {
+    let has_custom = fonts.font_data.contains_key("kodemo-custom");
+    let family_font = |family: &str| -> &'static str {
         match family {
+            "Custom" if has_custom => "kodemo-custom",
+            "Inter" => "kodemo-ui",
             "System Mono" => "kodemo-mono",
             "Space Grotesk" => "kodemo-display",
             _ => "kodemo-ui",
         }
     };
+    let ui_font = family_font(family);
+    let editor_font = family_font(editor_family);
     let proportional = fonts
         .families
         .entry(FontFamily::Proportional)
@@ -1325,13 +1386,25 @@ pub fn install_fonts_with_options(
     proportional.insert(0, ui_font.to_owned());
     proportional.push("NotoEmoji-Regular".to_owned());
     proportional.push("emoji-icon-font".to_owned());
-    let monospace = fonts
+    {
+        let monospace = fonts
+            .families
+            .entry(FontFamily::Monospace)
+            .or_default();
+        monospace.insert(0, editor_font.to_owned());
+        monospace.push("kodemo-mono".to_owned());
+        monospace.push("NotoEmoji-Regular".to_owned());
+        monospace.push("emoji-icon-font".to_owned());
+    }
+    let editor_stack = fonts
         .families
-        .entry(FontFamily::Monospace)
-        .or_default();
-    monospace.insert(0, "kodemo-mono".to_owned());
-    monospace.push("NotoEmoji-Regular".to_owned());
-    monospace.push("emoji-icon-font".to_owned());
+        .get(&FontFamily::Monospace)
+        .cloned()
+        .unwrap_or_default();
+    fonts.families.insert(
+        FontFamily::Name("kodemo-editor".into()),
+        editor_stack,
+    );
     ctx.set_fonts(fonts);
 
     let mut style = (*ctx.style()).clone();
@@ -1423,6 +1496,11 @@ pub fn apply_style(ctx: &egui::Context, settings: &Settings, p: &ThemePalette) {
     style.animation_time = if settings.animations { 0.16 } else { 0.0 };
     style.visuals.widgets.noninteractive.expansion = 0.0;
     ctx.set_style(style);
+}
+
+/// Font used by the code editor and terminal, independent of the UI family.
+pub fn editor_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("kodemo-editor".into()))
 }
 
 /// Font used for the Kodemo wordmark on the start page and in About.

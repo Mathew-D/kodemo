@@ -119,7 +119,8 @@ impl Terminal {
             text: command.clone(),
         });
         let script = format!("{command} 2>&1\nprintf '\\n{EXIT_MARKER}%s\\n' \"$?\"");
-        let mut process = Command::new("sh");
+        let shell = system_shell();
+        let mut process = Command::new(&shell);
         process
             .arg("-lc")
             .arg(script)
@@ -301,6 +302,30 @@ impl Terminal {
     #[allow(dead_code)]
     pub fn focused(&self) -> bool {
         self.has_focus
+    }
+}
+
+/// Respect the desktop's login shell, falling back to widely available
+/// POSIX shells. A configured-but-missing `$SHELL` never breaks the terminal.
+fn system_shell() -> String {
+    let fallback = || {
+        ["bash", "zsh", "fish", "sh"]
+            .into_iter()
+            .find(|name| {
+                std::env::var_os("PATH")
+                    .map(|paths| {
+                        std::env::split_paths(&paths).any(|dir| dir.join(name).is_file())
+                    })
+                    .unwrap_or(false)
+            })
+            .unwrap_or("sh")
+            .to_owned()
+    };
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    if !shell.is_empty() && std::path::Path::new(&shell).is_file() {
+        shell
+    } else {
+        fallback()
     }
 }
 

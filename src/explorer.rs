@@ -2,9 +2,10 @@ use crate::fs_util::{self, Entry};
 use crate::icons::{self, Icon};
 use crate::settings::Lang;
 use crate::theme::{alpha, ThemePalette};
-use eframe::egui::{self, Color32, FontId, Rect, Sense, Ui, Vec2};
+use eframe::egui::{self, Color32, FontId, Frame, Rect, Sense, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub enum ExplorerAction {
@@ -28,6 +29,7 @@ pub struct Explorer {
     pub hovered: Option<(PathBuf, Rect)>,
     children: HashMap<PathBuf, Vec<Entry>>,
     errors: HashMap<PathBuf, String>,
+    meta_cache: HashMap<PathBuf, (Instant, Vec<String>)>,
 }
 
 impl Default for Explorer {
@@ -40,6 +42,7 @@ impl Default for Explorer {
             hovered: None,
             children: HashMap::new(),
             errors: HashMap::new(),
+            meta_cache: HashMap::new(),
         }
     }
 }
@@ -319,8 +322,52 @@ impl Explorer {
 
         if hovered && !entry.is_dir && crate::preview::kind_for(&entry.path).is_some() {
             self.hovered = Some((entry.path.clone(), rect));
-        } else {
-            response.clone().on_hover_text(entry.path.display().to_string());
+        } else if hovered {
+            let path = entry.path.clone();
+            let is_dir = entry.is_dir;
+            let lines = self.meta_lines(&path, is_dir, lang);
+            response.clone().on_hover_ui(|ui| {
+                ui.set_max_width(280.0);
+                ui.label(
+                    egui::RichText::new(
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .unwrap_or("file"),
+                    )
+                    .size(11.5)
+                    .strong()
+                    .color(palette.fg),
+                );
+                for line in &lines {
+                    ui.label(
+                        egui::RichText::new(line)
+                            .size(9.9)
+                            .color(palette.fg_faint),
+                    );
+                }
+                if !is_dir {
+                    if let Some(preview) = file_text_preview(&path) {
+                        ui.add_space(3.0);
+                        Frame::NONE
+                            .fill(palette.editor)
+                            .corner_radius(5.0)
+                            .inner_margin(egui::Margin::symmetric(7, 5))
+                            .show(ui, |ui| {
+                                for (index, line) in preview.lines().enumerate() {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{:>2}  {}",
+                                            index + 1,
+                                            line
+                                        ))
+                                        .font(egui::FontId::monospace(9.0))
+                                        .color(palette.fg_muted),
+                                    );
+                                }
+                            });
+                    }
+                }
+            });
         }
 
         if response.clicked() {
@@ -448,6 +495,67 @@ impl Explorer {
 
         let _ = root_name;
     }
+}
+
+impl Explorer {
+    fn meta_lines(&mut self, path: &Path, is_dir: bool, lang: Lang) -> Vec<String> {
+        if let Some((at, lines)) = self.meta_cache.get(path) {
+            if at.elapsed() < Duration::from_secs(2) {
+                return lines.clone();
+            }
+        }
+        let mut lines = Vec::new();
+        if is_dir {
+            let files = crate::fs_util::walk_files(path, 20_000);
+            let bytes: u64 = files
+                .iter()
+                .filter_map(|file| std::fs::metadata(file).ok())
+                .map(|meta| meta.len())
+                .sum();
+            lines.push(if lang.is_pt() {
+                format!("{} arquivos", files.len())
+            } else {
+                format!("{} files", files.len())
+            });
+            lines.push(if lang.is_pt() {
+                format!("{} no total", crate::util::human_size(bytes))
+            } else {
+                format!("{} total", crate::util::human_size(bytes))
+            });
+        } else {
+            let size = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+            let language = crate::syntax::Language::from_path(path);
+            let mut meta = crate::util::human_size(size);
+            if language != crate::syntax::Language::Plain {
+                meta.push_str("  ·  ");
+                meta.push_str(language.display());
+            }
+            lines.push(meta);
+            lines.push(path.display().to_string());
+        }
+        self.meta_cache
+            .insert(path.to_path_buf(), (Instant::now(), lines.clone()));
+        if self.meta_cache.len() > 256 {
+            self.meta_cache.clear();
+        }
+        lines
+    }
+}
+
+fn file_text_preview(path: &Path) -> Option<String> {
+    let meta = std::fs::metadata(path).ok()?;
+    if meta.len() > 512 * 1024 {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    if raw.contains('\0') {
+        return None;
+    }
+    let lines: Vec<&str> = raw.lines().take(7).collect();
+    if lines.iter().all(|line| line.trim().is_empty()) {
+        return None;
+    }
+    Some(lines.join("\n"))
 }
 
 pub fn file_color(path: &Path, palette: &ThemePalette) -> Color32 {

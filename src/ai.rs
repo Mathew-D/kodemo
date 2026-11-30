@@ -76,6 +76,8 @@ enum AiEvent {
     ModelDownloaded(Result<PathBuf, String>),
     Completion { seq: u64, result: Result<String, String> },
     Chat { seq: u64, result: Result<String, String> },
+    ChatReady,
+    ChatFailed(String),
 }
 
 pub struct AiEngine {
@@ -89,6 +91,11 @@ pub struct AiEngine {
     max_tokens: usize,
     auto_start: bool,
     server: Option<Child>,
+    chat_server: Option<Child>,
+    chat_model: String,
+    chat_endpoint: String,
+    pub chat_status: AiStatus,
+    pub chat_error: Option<String>,
     tx: Sender<AiEvent>,
     rx: Receiver<AiEvent>,
     next_seq: u64,
@@ -117,6 +124,7 @@ pub struct AiEngine {
 impl Drop for AiEngine {
     fn drop(&mut self) {
         self.stop_server();
+        self.stop_chat_server();
     }
 }
 
@@ -134,6 +142,11 @@ impl AiEngine {
             max_tokens: settings.ai_max_tokens,
             auto_start: settings.ai_auto_start,
             server: None,
+            chat_server: None,
+            chat_model: String::new(),
+            chat_endpoint: "http://127.0.0.1:8091/completion".to_owned(),
+            chat_status: AiStatus::Off,
+            chat_error: None,
             tx,
             rx,
             next_seq: 1,
@@ -158,12 +171,28 @@ impl AiEngine {
     }
 
     pub fn configure(&mut self, settings: &Settings) {
+        let chat_model = settings
+            .find_chat_model()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
         let changed = self.endpoint != settings.ai_endpoint
             || self.model != settings.ai_model
+            || self.chat_model != chat_model
             || self.auto_start != settings.ai_auto_start;
         self.enabled = settings.ai_enabled;
         self.endpoint = settings.ai_endpoint.trim().to_owned();
         self.model = settings.ai_model.trim().to_owned();
+        if self.chat_model != chat_model {
+            self.stop_chat_server();
+            self.chat_status = if chat_model.is_empty() {
+                AiStatus::Unavailable(
+                    "Install the Coder Instruct model to use sidebar chat.".to_owned(),
+                )
+            } else {
+                AiStatus::Off
+            };
+        }
+        self.chat_model = chat_model;
         self.max_tokens = settings.ai_max_tokens.clamp(8, 256);
         self.auto_start = settings.ai_auto_start;
         self.suggestion = None;
@@ -173,10 +202,13 @@ impl AiEngine {
         self.last_error = None;
         if changed {
             self.stop_server();
+            self.stop_chat_server();
         }
         if !self.enabled {
             self.stop_server();
+            self.stop_chat_server();
             self.status = AiStatus::Off;
+            self.chat_status = AiStatus::Off;
             return;
         }
         if self.endpoint.is_empty() {
@@ -254,7 +286,9 @@ impl AiEngine {
             );
             return;
         };
-        match self.spawn_server(&server_path, &model_path, &target) {
+        let threads = settings.ai_threads();
+        let ctx = settings.ai_context_size();
+        match self.spawn_server(&server_path, &model_path, &target, false, threads, ctx) {
             Ok(()) => {
                 self.endpoint = target.url();
                 self.status = AiStatus::StartingServer;
@@ -270,8 +304,28 @@ impl AiEngine {
 
     pub fn restart(&mut self, settings: &Settings) {
         self.stop_server();
+        self.stop_chat_server();
         self.status = AiStatus::Off;
+        self.chat_status = AiStatus::Off;
         self.configure(settings);
+    }
+
+    /// Restart only the chat server when the sidebar model changes, leaving
+    /// the Base ghost server warm.
+    pub fn restart_chat(&mut self, settings: &Settings) {
+        self.stop_chat_server();
+        self.chat_model = settings
+            .find_chat_model()
+            .map(|path| path.to_string_lossy().to_string())
+            .unwrap_or_default();
+        self.chat_status = if self.chat_model.is_empty() {
+            AiStatus::Unavailable(
+                "Install the Coder Instruct model to use sidebar chat.".to_owned(),
+            )
+        } else {
+            AiStatus::Off
+        };
+        self.chat_error = None;
     }
 
     /// The endpoint actually in use, which can differ from the saved one when
@@ -304,6 +358,8 @@ impl AiEngine {
     /// `restart` brings it back.
     pub fn suspend(&mut self) {
         self.stop_server();
+        self.stop_chat_server();
+        self.chat_status = AiStatus::Off;
         self.suggestion = None;
         self.pending_seq = None;
         self.request_started = None;
@@ -341,18 +397,84 @@ impl AiEngine {
             });
     }
 
-    /// One-shot chat/review request on the local endpoint. The Instruct model
-    /// is recommended; the code-only model still answers simple questions.
-    pub fn request_chat(&mut self, prompt: String, max_tokens: usize) -> bool {
-        if !self.enabled || self.status.is_busy() {
+    pub fn chat_ready(&self) -> bool {
+        self.chat_status == AiStatus::Ready
+    }
+
+    /// Start the separate Instruct server on demand. Chat must not share the
+    /// Base model used for FIM ghost text: llama-server hosts one model only.
+    pub fn ensure_chat_server(&mut self, settings: &Settings) -> bool {
+        if self.chat_ready() {
+            return true;
+        }
+        if let Some(server) = self.chat_server.as_mut() {
+            if matches!(server.try_wait(), Ok(None)) {
+                self.chat_status = AiStatus::StartingServer;
+                return false;
+            }
+            self.chat_server = None;
+        }
+        if !self.enabled || !self.auto_start {
+            self.chat_status = AiStatus::Unavailable(
+                "Local AI is off. Enable it and start the chat server.".to_owned(),
+            );
+            return false;
+        }
+        let Some(model_path) = settings.find_chat_model() else {
+            self.chat_status = AiStatus::Unavailable(
+                "Install the Coder Instruct model to use sidebar chat.".to_owned(),
+            );
+            return false;
+        };
+        let Some(server_path) = settings.find_llama_server() else {
+            self.chat_status = AiStatus::Unavailable(
+                "llama-server was not found. Install it in AI settings.".to_owned(),
+            );
+            return false;
+        };
+        let Ok(target) = Endpoint::parse("http://127.0.0.1:8091/completion") else {
+            return false;
+        };
+        let threads = settings.ai_threads();
+        let ctx = settings.ai_context_size();
+        self.chat_model = model_path.to_string_lossy().to_string();
+        self.chat_endpoint = target.url();
+        match self.spawn_server(&server_path, &model_path, &target, true, threads, ctx) {
+            Ok(()) => {
+                self.chat_status = AiStatus::StartingServer;
+                self.chat_error = None;
+                self.spawn_chat_waiter(target.port);
+                true
+            }
+            Err(err) => {
+                self.chat_status = AiStatus::Unavailable(err.clone());
+                self.chat_error = Some(err);
+                false
+            }
+        }
+    }
+
+    /// One-shot chat/review request on the Instruct server. The Base model is
+    /// never used here, even when it is also installed.
+    pub fn request_chat(
+        &mut self,
+        prompt: String,
+        max_tokens: usize,
+        settings: &Settings,
+    ) -> bool {
+        if !self.enabled || self.chat_status.is_busy() {
+            return false;
+        }
+        if !self.chat_ready() {
+            self.ensure_chat_server(settings);
             return false;
         }
         self.chat_result = None;
         let seq = self.next_seq;
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         self.chat_pending = Some(seq);
-        let endpoint = self.endpoint.clone();
-        let model = self.model.clone();
+        let endpoint = self.chat_endpoint.clone();
+        let model = self.chat_model.clone();
         let tx = self.tx.clone();
         let _ = thread::Builder::new()
             .name("kodemo-ai-chat".to_owned())
@@ -365,8 +487,13 @@ impl AiEngine {
 
     /// Ask for a code review; the response is surfaced as diagnostics instead
     /// of as a chat bubble.
-    pub fn request_review(&mut self, prompt: String, max_tokens: usize) -> bool {
-        if self.request_chat(prompt, max_tokens) {
+    pub fn request_review(
+        &mut self,
+        prompt: String,
+        max_tokens: usize,
+        settings: &Settings,
+    ) -> bool {
+        if self.request_chat(prompt, max_tokens, settings) {
             self.review_pending = true;
             true
         } else {
@@ -442,6 +569,16 @@ impl AiEngine {
                     }
                     self.download_result = Some(result);
                     self.last_activity = Instant::now();
+                }
+                Ok(AiEvent::ChatReady) => {
+                    self.chat_status = AiStatus::Ready;
+                    self.chat_error = None;
+                    self.last_activity = Instant::now();
+                }
+                Ok(AiEvent::ChatFailed(err)) => {
+                    self.chat_status = AiStatus::Unavailable(err.clone());
+                    self.chat_error = Some(err);
+                    self.stop_chat_server();
                 }
                 Ok(AiEvent::Chat { seq, result }) => {
                     if self.chat_pending == Some(seq) || self.chat_pending.is_none() {
@@ -581,23 +718,31 @@ impl AiEngine {
             });
     }
 
-    fn spawn_server(&mut self, server: &PathBuf, model: &PathBuf, target: &Endpoint) -> Result<(), String> {
-        if let Some(parent) = self.server_log.parent() {
+    fn spawn_server(
+        &mut self,
+        server: &PathBuf,
+        model: &PathBuf,
+        target: &Endpoint,
+        chat: bool,
+        threads: usize,
+        context_size: usize,
+    ) -> Result<(), String> {
+        let log_path = if chat {
+            self.server_log.with_file_name("ai-chat-server.log")
+        } else {
+            self.server_log.clone()
+        };
+        if let Some(parent) = log_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        let log = fs::File::create(&self.server_log)
+        let log = fs::File::create(&log_path)
             .map_err(|e| format!("AI log: {e}"))?;
         let log_err = log.try_clone().map_err(|e| format!("AI log: {e}"))?;
         let mut command = Command::new(server);
         if let Some(dir) = server.parent() {
             command.env("LD_LIBRARY_PATH", dir);
         }
-        // Use the machine's cores (capped so a big host doesn't thrash) and a
-        // larger prompt batch: prefill dominates latency on low-end CPUs.
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get())
-            .unwrap_or(2)
-            .clamp(1, 4);
+        let threads = threads.clamp(1, 8);
         // When there is room, pin the model in RAM. Otherwise the kernel can
         // evict its mmap between prompts and every completion has to read the
         // GGUF back from disk, which is far slower than the generation itself
@@ -614,7 +759,7 @@ impl AiEngine {
             .arg("--port")
             .arg(target.port.to_string())
             .arg("-c")
-            .arg("2048")
+            .arg(context_size.clamp(512, 8192).to_string())
             .arg("-t")
             .arg(threads.to_string())
             .arg("-tb")
@@ -647,7 +792,11 @@ impl AiEngine {
         let child = command
             .spawn()
             .map_err(|e| format!("Could not start llama-server: {e}"))?;
-        self.server = Some(child);
+        if chat {
+            self.chat_server = Some(child);
+        } else {
+            self.server = Some(child);
+        }
         Ok(())
     }
 
@@ -680,6 +829,32 @@ impl AiEngine {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    fn stop_chat_server(&mut self) {
+        if let Some(mut child) = self.chat_server.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+
+    fn spawn_chat_waiter(&self, port: u16) {
+        let tx = self.tx.clone();
+        let _ = thread::Builder::new()
+            .name("kodemo-ai-chat-wait".to_owned())
+            .spawn(move || {
+                let start = Instant::now();
+                while start.elapsed() < Duration::from_secs(45) {
+                    if health_ok("127.0.0.1", port) {
+                        let _ = tx.send(AiEvent::ChatReady);
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(450));
+                }
+                let _ = tx.send(AiEvent::ChatFailed(
+                    "The Instruct chat server did not start within 45 seconds.".to_owned(),
+                ));
+            });
     }
 }
 
