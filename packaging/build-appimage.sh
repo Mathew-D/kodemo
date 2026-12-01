@@ -29,6 +29,7 @@ install -d "$APPDIR/usr/bin" "$APPDIR/usr/lib/kodemo" \
     "$APPDIR/usr/share/applications" \
     "$APPDIR/usr/share/icons/hicolor/256x256/apps"
 install -m 0755 target/release/Kodemo "$APPDIR/usr/bin/Kodemo"
+ln -sf Kodemo "$APPDIR/usr/bin/kodemo"
 install -m 0755 target/release/Kodemo-WebView "$APPDIR/usr/lib/kodemo/Kodemo-WebView"
 LLAMA_DIR="$HOME/.local/share/kodemo/llama"
 if [ ! -x "$LLAMA_DIR/llama-server" ] && [ -x "$ROOT/target/deb-root/usr/lib/kodemo/llama/llama-server" ]; then

@@ -1462,19 +1462,22 @@ pub fn apply_style(ctx: &egui::Context, settings: &Settings, p: &ThemePalette) {
     v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.fg);
     v.widgets.noninteractive.corner_radius = CornerRadius::same(6);
 
-    v.widgets.inactive.bg_fill = p.panel_alt;
+    // Scroll bars paint their handle from `bg_fill` (egui's scroll_area), so
+    // these also give the tab strip and every scrollable panel a handle that
+    // follows the active theme instead of the default gray.
+    v.widgets.inactive.bg_fill = p.scrollbar;
     v.widgets.inactive.weak_bg_fill = p.panel_alt;
     v.widgets.inactive.bg_stroke = Stroke::new(0.0_f32, Color32::TRANSPARENT);
     v.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.fg);
     v.widgets.inactive.corner_radius = CornerRadius::same(6);
 
-    v.widgets.hovered.bg_fill = p.hover;
+    v.widgets.hovered.bg_fill = p.scrollbar_hover;
     v.widgets.hovered.weak_bg_fill = p.hover;
     v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.fg);
     v.widgets.hovered.corner_radius = CornerRadius::same(6);
 
-    v.widgets.active.bg_fill = p.panel_alt;
+    v.widgets.active.bg_fill = p.scrollbar_hover;
     v.widgets.active.weak_bg_fill = p.panel_alt;
     v.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
     v.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.fg);

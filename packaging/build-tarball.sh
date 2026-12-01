@@ -15,6 +15,7 @@ cargo build --release --offline --bins
 rm -rf "$ROOT/target/tar-root"
 install -d "$STAGE/assets"
 install -m 0755 target/release/Kodemo "$STAGE/Kodemo"
+ln -sf Kodemo "$STAGE/kodemo"
 install -m 0755 target/release/Kodemo-WebView "$STAGE/Kodemo-WebView"
 install -m 0644 README.md LICENSE "$STAGE/"
 install -m 0644 packaging/debian/kodemo.desktop "$STAGE/kodemo.desktop"

@@ -97,6 +97,9 @@ pub struct Settings {
     pub fullscreen: bool,
     pub maximized: bool,
     pub sidebar_width: f32,
+    /// The AI assistant holds wider content (model pickers, chat bubbles), so
+    /// it remembers its own width instead of shrinking the explorer sidebar.
+    pub ai_sidebar_width: f32,
     pub ai_enabled: bool,
     pub ai_endpoint: String,
     pub ai_model: String,
@@ -170,6 +173,7 @@ impl Default for Settings {
             fullscreen: false,
             maximized: true,
             sidebar_width: 236.0,
+            ai_sidebar_width: 330.0,
             ai_enabled: true,
             ai_endpoint: default_endpoint(),
             ai_model: default_model(),
@@ -277,6 +281,7 @@ impl Settings {
             self.completion_delay_ms = 320;
         }
         self.sidebar_width = self.sidebar_width.clamp(190.0, 520.0);
+        self.ai_sidebar_width = self.ai_sidebar_width.clamp(240.0, 520.0);
         self.terminal_height = self.terminal_height.clamp(100.0, 620.0);
         self.preview_port = self.preview_port.clamp(1024, 65500);
         self.php_port = self.php_port.clamp(1024, 65500);
@@ -384,19 +389,35 @@ impl Settings {
 
     /// Every local GGUF model, for the sidebar switcher.
     pub fn local_models(&self) -> Vec<PathBuf> {
-        let dir = home_dir().join(".local/share/kodemo/models");
-        let mut models: Vec<PathBuf> = fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
+        let mut models: Vec<PathBuf> = Vec::new();
+        for dir in [
+            home_dir().join(".local/share/kodemo/models"),
+            home_dir().join(".cache/kodemo/models"),
+        ] {
+            models.extend(
+                fs::read_dir(&dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|entry| entry.path()),
+            );
+        }
+        // A model chosen with the file picker may live anywhere; keep it in
+        // the selector instead of silently falling back to a different file.
+        for path in [&self.ai_model_path, &self.chat_model_path] {
+            if !path.is_empty() {
+                models.push(PathBuf::from(path));
+            }
+        }
+        models.retain(|path| {
+            path.is_file()
+                && path
+                    .extension()
                     .and_then(|e| e.to_str())
                     .is_some_and(|e| e.eq_ignore_ascii_case("gguf"))
-            })
-            .collect();
+        });
         models.sort();
+        models.dedup();
         models
     }
 
@@ -404,7 +425,7 @@ impl Settings {
         self.local_models().into_iter().find(|path| {
             path.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|name| name.contains("instruct"))
+                .is_some_and(|name| name.to_ascii_lowercase().contains("instruct"))
         })
     }
 

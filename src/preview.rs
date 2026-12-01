@@ -301,7 +301,7 @@ impl HoverPreview {
             Some((_, size, _, _)) => {
                 let scale = (size.x / IMAGE_BOX.x).max(size.y / IMAGE_BOX.y).max(1.0);
                 let fitted = size / scale;
-                ((fitted.x + 18.0).max(120.0), fitted.y + 68.0)
+                ((fitted.x + 18.0).max(110.0), fitted.y + 68.0)
             }
             None => (240.0, loading.then_some(96.0).unwrap_or(80.0)),
         };

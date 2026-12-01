@@ -64,7 +64,6 @@ pub enum NativePickMode {
     OpenFile,
     OpenFolder,
     SaveFile,
-    NewFolder,
 }
 
 impl NativePickMode {
@@ -169,7 +168,7 @@ fn gtk_available() -> bool {
 fn run_gtk(mode: NativePickMode, start: Option<&std::path::Path>, title: &str) -> Option<PathBuf> {
     let action = match mode {
         NativePickMode::OpenFile => "file",
-        NativePickMode::OpenFolder | NativePickMode::NewFolder => "folder",
+        NativePickMode::OpenFolder => "folder",
         NativePickMode::SaveFile => "save",
     };
     let output = Command::new("python3")
@@ -198,7 +197,7 @@ fn run_zenity(mode: NativePickMode, start: Option<&std::path::Path>, title: &str
     let mut command = Command::new("zenity");
     command.arg("--file-selection").arg(format!("--title={title}"));
     match mode {
-        NativePickMode::OpenFolder | NativePickMode::NewFolder => {
+        NativePickMode::OpenFolder => {
             command.arg("--directory");
         }
         NativePickMode::SaveFile => {

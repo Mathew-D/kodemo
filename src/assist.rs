@@ -222,6 +222,7 @@ fn localize_snippet(body: &str, lang: Lang) -> String {
     if !lang.is_pt() {
         return body.to_owned();
     }
+    let body = body.replace("<html lang=\"en\">", "<html lang=\"pt-BR\">");
     body.replace("Card title", "Título do cartão")
         .replace("A short description for this card.", "Uma descrição curta para este cartão.")
         .replace("Submit", "Enviar")
@@ -254,6 +255,60 @@ fn localize_snippet(body: &str, lang: Lang) -> String {
         .replace("Hello, world!", "Olá, mundo!")
         .replace("Hello, Bootstrap 5!", "Olá, Bootstrap 5!")
         .replace("Hello, Tailwind!", "Olá, Tailwind!")
+        .replace("This action cannot be undone.", "Esta ação não pode ser desfeita.")
+        .replace("This change can be undone later.", "Esta alteração pode ser desfeita depois.")
+        .replace("This change can be undone later", "Esta alteração pode ser desfeita depois")
+        .replace("Review this setting before continuing.", "Revise esta configuração antes de continuar.")
+        .replace("Create your first item to get started.", "Crie seu primeiro item para começar.")
+        .replace("Your file is up to date.", "Seu arquivo está atualizado.")
+        .replace("Nothing here yet", "Nada aqui ainda")
+        .replace("Create item", "Criar item")
+        .replace("Welcome back", "Bem-vindo de volta")
+        .replace("Sign in to continue.", "Entre para continuar.")
+        .replace("Sign in", "Entrar")
+        .replace("Sign up", "Criar conta")
+        .replace("Password", "Senha")
+        .replace("Confirm action", "Confirmar ação")
+        .replace("Dialog title", "Título do diálogo")
+        .replace("Dialog content.", "Conteúdo do diálogo.")
+        .replace("Changes saved", "Alterações salvas")
+        .replace("Uploading", "Enviando")
+        .replace("Revenue", "Receita")
+        .replace("Users", "Usuários")
+        .replace("Orders", "Pedidos")
+        .replace("Uptime", "Tempo ativo")
+        .replace("Last 30 days", "Últimos 30 dias")
+        .replace("this month", "este mês")
+        .replace("Create account", "Criar conta")
+        .replace("New release", "Nova versão")
+        .replace("Learn more", "Saiba mais")
+        .replace("Get started", "Começar")
+        .replace("Options", "Opções")
+        .replace("Overview", "Visão geral")
+        .replace("Activity", "Atividade")
+        .replace("Projects", "Projetos")
+        .replace("Docs", "Documentação")
+        .replace("Pricing", "Preços")
+        .replace("Starter", "Inicial")
+        .replace("Pro", "Pró")
+        .replace("Fast", "Rápido")
+        .replace("Focused", "Focado")
+        .replace("Local", "Local")
+        .replace("Engineer", "Engenheira")
+        .replace("Ada Lovelace", "Ada Lovelace")
+        .replace("Heads up", "Atenção")
+        .replace("Heads up:", "Atenção:")
+        .replace("Delete", "Excluir")
+        .replace("Edit", "Editar")
+        .replace("Cancel", "Cancelar")
+        .replace("Confirm", "Confirmar")
+        .replace("Close", "Fechar")
+        .replace("Open", "Abrir")
+        .replace("Active", "Ativo")
+        .replace("One", "Um")
+        .replace("Two", "Dois")
+        .replace("Three", "Três")
+        .replace("Enable notifications", "Ativar notificações")
 }
 
 const HTML5_SNIPPETS: &[(&str, &str)] = &[(
@@ -732,7 +787,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
 </article>"##,
     ),
     (
-        "tw:navbar",
+        "tw:navbar-simple",
         r##"<nav class="sticky top-0 z-10 border-b border-slate-800 bg-slate-950/80 backdrop-blur">
   <div class="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
     <a href="#" class="font-semibold text-white">Brand</a>
@@ -741,7 +796,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
 </nav>"##,
     ),
     (
-        "tw:hero",
+        "tw:hero-simple",
         r##"<section class="mx-auto max-w-4xl px-6 py-24 text-center">
   <span class="rounded-full bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">New release</span>
   <h1 class="mt-6 text-5xl font-bold tracking-tight text-white">Build something bold</h1>
@@ -750,7 +805,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
 </section>"##,
     ),
     (
-        "tw:alert",
+        "tw:alert-inline",
         r##"<div class="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-4 text-amber-200">
   <span class="font-semibold">Heads up:</span><p class="text-sm">This action cannot be undone.</p>
 </div>"##,
@@ -760,7 +815,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
         r##"<span class="inline-flex items-center rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300">Active</span>"##,
     ),
     (
-        "tw:form",
+        "tw:form-simple",
         r##"<form class="mx-auto max-w-md space-y-4">
   <div>
     <label for="tw-email" class="mb-1 block text-sm font-medium text-slate-300">Email</label>
@@ -770,7 +825,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
 </form>"##,
     ),
     (
-        "tw:modal",
+        "tw:modal-dialog",
         r##"<div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
   <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
     <h2 class="text-lg font-semibold text-white">Dialog title</h2>
@@ -788,7 +843,7 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
 </div>"##,
     ),
     (
-        "tw:table",
+        "tw:table-simple",
         r##"<div class="overflow-hidden rounded-xl border border-slate-800">
   <table class="w-full text-left text-sm">
     <thead class="bg-slate-900 text-slate-400"><tr><th class="px-4 py-3">Name</th><th class="px-4 py-3">Status</th></tr></thead>
@@ -898,6 +953,65 @@ const TAILWIND_SNIPPETS: &[(&str, &str)] = &[
     (
         "tw:avatar",
         r##"<div class="flex items-center gap-3"><div class="grid h-10 w-10 place-items-center rounded-full bg-gradient-to-br from-indigo-400 to-sky-500 font-semibold text-white">A</div><div><p class="text-sm font-medium text-white">Ada Lovelace</p><p class="text-xs text-slate-400">Engineer</p></div></div>"##,
+    ),
+    (
+        "tw:stats",
+        r##"<section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+  <article class="rounded-xl border border-slate-800 bg-slate-900 p-5"><p class="text-sm text-slate-400">Revenue</p><p class="mt-2 text-2xl font-bold text-white">$12,480</p><p class="mt-1 text-xs text-emerald-300">+12% this month</p></article>
+  <article class="rounded-xl border border-slate-800 bg-slate-900 p-5"><p class="text-sm text-slate-400">Users</p><p class="mt-2 text-2xl font-bold text-white">1,204</p><p class="mt-1 text-xs text-emerald-300">+8% this month</p></article>
+  <article class="rounded-xl border border-slate-800 bg-slate-900 p-5"><p class="text-sm text-slate-400">Orders</p><p class="mt-2 text-2xl font-bold text-white">318</p><p class="mt-1 text-xs text-rose-300">-2% this month</p></article>
+  <article class="rounded-xl border border-slate-800 bg-slate-900 p-5"><p class="text-sm text-slate-400">Uptime</p><p class="mt-2 text-2xl font-bold text-white">99.98%</p><p class="mt-1 text-xs text-slate-400">Last 30 days</p></article>
+</section>"##,
+    ),
+    (
+        "tw:toast",
+        r##"<div class="fixed bottom-5 right-5 z-50 flex max-w-sm items-start gap-3 rounded-xl border border-slate-700 bg-slate-900 p-4 shadow-2xl">
+  <span class="mt-0.5 grid h-6 w-6 place-items-center rounded-full bg-emerald-500/15 text-emerald-300">✓</span>
+  <div class="min-w-0 flex-1"><p class="font-medium text-white">Changes saved</p><p class="mt-0.5 text-sm text-slate-400">Your file is up to date.</p></div>
+  <button class="text-slate-500 hover:text-white" aria-label="Close">×</button>
+</div>"##,
+    ),
+    (
+        "tw:progress",
+        r##"<div class="w-full max-w-sm">
+  <div class="mb-2 flex justify-between text-sm"><span class="text-slate-300">Uploading</span><span class="text-slate-400">64%</span></div>
+  <div class="h-2 overflow-hidden rounded-full bg-slate-800"><div class="h-full w-2/3 rounded-full bg-gradient-to-r from-indigo-500 to-sky-400"></div></div>
+</div>"##,
+    ),
+    (
+        "tw:breadcrumb",
+        r##"<nav aria-label="Breadcrumb" class="flex items-center gap-2 text-sm text-slate-400">
+  <a href="#" class="hover:text-white">Home</a><span>/</span><a href="#" class="hover:text-white">Library</a><span>/</span><span class="text-slate-200">Data</span>
+</nav>"##,
+    ),
+    (
+        "tw:empty",
+        r##"<div class="grid place-items-center rounded-2xl border border-dashed border-slate-700 px-6 py-16 text-center">
+  <div class="grid h-12 w-12 place-items-center rounded-full bg-slate-800 text-slate-400">◇</div>
+  <h2 class="mt-4 font-semibold text-white">Nothing here yet</h2>
+  <p class="mt-1 max-w-sm text-sm text-slate-400">Create your first item to get started.</p>
+  <button class="mt-5 rounded-lg bg-indigo-500 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-400">Create item</button>
+</div>"##,
+    ),
+    (
+        "tw:login",
+        r##"<main class="grid min-h-screen place-items-center bg-slate-950 p-6">
+  <form class="w-full max-w-sm rounded-2xl border border-slate-800 bg-slate-900 p-7 shadow-2xl">
+    <h1 class="text-2xl font-bold text-white">Welcome back</h1>
+    <p class="mt-1 text-sm text-slate-400">Sign in to continue.</p>
+    <label class="mt-6 block text-sm text-slate-300">Email<input type="email" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-indigo-400" required></label>
+    <label class="mt-4 block text-sm text-slate-300">Password<input type="password" class="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-white outline-none focus:border-indigo-400" required></label>
+    <button class="mt-6 w-full rounded-lg bg-indigo-500 py-2.5 font-medium text-white hover:bg-indigo-400">Sign in</button>
+  </form>
+</main>"##,
+    ),
+    (
+        "tw:toggle",
+        r##"<label class="inline-flex cursor-pointer items-center gap-3">
+  <input type="checkbox" class="peer sr-only">
+  <span class="relative h-6 w-11 rounded-full bg-slate-700 transition peer-checked:bg-indigo-500 peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-400 peer-checked:after:translate-x-5 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition"></span>
+  <span class="text-sm text-slate-300">Enable notifications</span>
+</label>"##,
     ),
 ];
 
@@ -1990,6 +2104,25 @@ mod tests {
         assert!(!items.is_empty());
         assert!(items[0].label.as_deref().unwrap().contains("cartão"));
         assert!(items[0].text.contains("Título do cartão"));
+    }
+
+    #[test]
+    fn snippet_triggers_are_unique_and_localized_pages_declare_pt_br() {
+        for prefix in ["bs5:", "tw:"] {
+            let items = snippet_completions(prefix, 200, Lang::En);
+            let mut labels: Vec<_> = items
+                .iter()
+                .filter_map(|item| item.label.as_deref())
+                .collect();
+            let total = labels.len();
+            labels.sort_unstable();
+            labels.dedup();
+            assert_eq!(labels.len(), total, "duplicate snippet trigger in {prefix}");
+        }
+        let page = snippet_completions("html5", 2, Lang::Pt);
+        assert!(page[0]
+            .text
+            .contains("<html lang=\"pt-BR\">"));
     }
 
     #[test]

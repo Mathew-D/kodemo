@@ -19,6 +19,7 @@ modules:
     buildsystem: simple
     build-commands:
       - install -Dm755 Kodemo /app/bin/Kodemo
+      - ln -s /app/bin/Kodemo /app/bin/kodemo
       - install -Dm755 Kodemo-WebView /app/lib/kodemo/Kodemo-WebView
       - install -Dm644 io.github.miguel04685.Kodemo.desktop /app/share/applications/io.github.miguel04685.Kodemo.desktop
       - sed -i 's/^Icon=kodemo$/Icon=io.github.miguel04685.Kodemo/' /app/share/applications/io.github.miguel04685.Kodemo.desktop

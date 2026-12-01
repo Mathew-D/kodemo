@@ -404,6 +404,7 @@ pub struct KodemoApp {
     hover_preview: HoverPreview,
     media_texture: Option<(PathBuf, egui::TextureHandle, Vec2)>,
     media_error: Option<PathBuf>,
+    media_audio: Option<(PathBuf, std::process::Child)>,
     editor_hover: Option<(PathBuf, egui::Rect)>,
     ai: AiEngine,
     ai_due: Option<Instant>,
@@ -444,6 +445,11 @@ pub struct KodemoApp {
     pending_preview_rect: Option<egui::Rect>,
     tab_indicator_x: f32,
     tab_indicator_width: f32,
+    /// Wheel distance accumulated over the tab strip. One mouse notch switches
+    /// a single tab, no matter how many frames egui spreads it across.
+    tab_wheel_accum: f32,
+    tab_wheel_time: f64,
+    tab_wheel_last_switch: f64,
     software: bool,
     logo: Option<egui::TextureHandle>,
     applied_font_size: f32,
@@ -551,6 +557,7 @@ impl KodemoApp {
             hover_preview: HoverPreview::default(),
             media_texture: None,
             media_error: None,
+            media_audio: None,
             editor_hover: None,
             ai,
             ai_due: None,
@@ -598,6 +605,9 @@ impl KodemoApp {
             pending_preview_rect: None,
             tab_indicator_x: 0.0,
             tab_indicator_width: 0.0,
+            tab_wheel_accum: 0.0,
+            tab_wheel_time: 0.0,
+            tab_wheel_last_switch: 0.0,
             software,
             logo,
             applied_font_size: settings.font_size,
@@ -776,6 +786,10 @@ impl KodemoApp {
         }
         self.palette = theme::resolve(&self.settings);
         theme::apply_style(ctx, &self.settings, &self.palette);
+        if self.php.is_running() {
+            self.php.apply_theme(&self.palette);
+            self.php_webview.reload();
+        }
         self.highlight_cache = None;
         self.settings_dirty = true;
     }
@@ -1046,6 +1060,10 @@ impl KodemoApp {
     }
 
     fn close_all_docs(&mut self) {
+        if let Some((_, mut child)) = self.media_audio.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         self.docs.clear();
         self.active = 0;
         self.pending_close_tab = None;
@@ -1375,6 +1393,11 @@ impl KodemoApp {
         let was_starting = self.ai.status == AiStatus::StartingServer;
         let had_suggestion = self.ai.suggestion.is_some();
         self.ai.tick();
+        // Free the model after a few quiet minutes. Typing again restarts it
+        // transparently, so this only costs a short load on the next edit.
+        if self.ai.release_if_idle(Duration::from_secs(240)) {
+            self.log("AI model released after an idle period.".to_owned());
+        }
         if !had_suggestion && self.ai.suggestion.is_some() {
             self.ghost_shown_at = Some(Instant::now());
             self.ghost_attempts = 0;
@@ -2555,31 +2578,6 @@ impl KodemoApp {
         self.picker.open(mode, start, self.workspace());
     }
 
-    fn open_creation_picker(&mut self, folder: bool) {
-        let start = self.root_for_new_file();
-        self.open_creation_picker_at(folder, start);
-    }
-
-    /// Native GTK/Zenity creation dialog. The fallback prompt keeps Kodemo
-    /// usable on machines without a desktop dialog provider.
-    fn open_creation_picker_at(&mut self, folder: bool, start: PathBuf) -> bool {
-        if self.native_picker.active() {
-            return true;
-        }
-        let mode = if folder {
-            NativePickMode::NewFolder
-        } else {
-            NativePickMode::SaveFile
-        };
-        let title = if folder {
-            t(self.lang(), "Create Folder", "Criar pasta")
-        } else {
-            t(self.lang(), "New File", "Novo arquivo")
-        };
-        self.native_picker
-            .open(mode, Some(start), title.to_owned())
-    }
-
     fn new_unsaved_file(&mut self, path: PathBuf) {
         if path.exists() {
             self.open_file_result(path);
@@ -2627,11 +2625,6 @@ impl KodemoApp {
                     NativePickMode::OpenFile => self.open_file_result(path),
                     NativePickMode::OpenFolder => self.set_workspace(path, true),
                     NativePickMode::SaveFile => self.new_unsaved_file(path),
-                    NativePickMode::NewFolder => {
-                        if path.is_dir() {
-                            self.set_workspace(path, true);
-                        }
-                    }
                 }
             }
             ctx.request_repaint();
@@ -2810,6 +2803,10 @@ impl KodemoApp {
                 match fs_util::create_folder(&path) {
                     Ok(()) => {
                         self.explorer.refresh_dir(&parent);
+                        // Creating a folder is an explorer action: show the tree
+                        // that now contains it instead of leaving the AI sidebar
+                        // (or another tab) in front of it.
+                        self.activity = Activity::Explorer;
                         self.set_workspace(path, true);
                         self.set_status(
                             format!("{} {}", t(self.lang(), "Created", "Criado"), name),
@@ -2944,6 +2941,10 @@ impl KodemoApp {
 impl Drop for KodemoApp {
     fn drop(&mut self) {
         self.preview.stop();
+        if let Some((_, mut child)) = self.media_audio.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
         let _ = self.settings.save();
     }
 }
@@ -3080,7 +3081,10 @@ impl eframe::App for KodemoApp {
 
         let overlay = self.overlay_open(ctx);
         let preview_url = self.preview_url.clone();
-        let visible = self.show_preview && !overlay;
+        // Native WebKit child windows sit above egui's close-fade layer, so
+        // hide them for the 180 ms fade rather than leaving a bright rectangle
+        // floating over a darkening window.
+        let visible = self.show_preview && !overlay && self.closing_since.is_none();
         let pixels_per_point = ctx.pixels_per_point();
         if self.show_preview {
             self.preview.update(
@@ -3114,7 +3118,10 @@ impl eframe::App for KodemoApp {
         }
         if self.show_php_admin {
             let php_url = if self.php.is_running() { self.php.url() } else { String::new() };
-            let visible = self.show_php_admin && !overlay && !php_url.is_empty();
+            let visible = self.show_php_admin
+                && !overlay
+                && self.closing_since.is_none()
+                && !php_url.is_empty();
             self.php_webview.update(
                 frame,
                 self.pending_php_rect,
@@ -3183,6 +3190,20 @@ impl eframe::App for KodemoApp {
                 ctx.screen_rect(),
                 0.0,
                 Color32::from_black_alpha((t * 255.0) as u8),
+            );
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.started.elapsed() < Duration::from_millis(180) {
+            // Symmetric opening fade, so the window appears instead of
+            // snapping into place.
+            let t = (self.started.elapsed().as_secs_f32() / 0.18).clamp(0.0, 1.0);
+            let painter = ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                Id::new("kodemo-open-fade"),
+            ));
+            painter.rect_filled(
+                ctx.screen_rect(),
+                0.0,
+                Color32::from_black_alpha(((1.0 - t) * 255.0) as u8),
             );
             ctx.request_repaint_after(Duration::from_millis(16));
         }
@@ -3310,12 +3331,10 @@ impl KodemoApp {
         let palette = self.palette.clone();
         let logo = self.logo.clone();
         let window_width = ctx.screen_rect().width();
-        // Trigger compacting early: the menu bar is the first thing to feel
-        // cramped on a 1024 px laptop, long before the editor itself runs out
-        // of room.
-        let compact = window_width < 1180.0;
         let tiny = window_width < 1000.0;
-        let mini = window_width < 840.0;
+        // Below this the menu labels plus the right-hand controls no longer
+        // share the bar cleanly, so the menus collapse into one button.
+        let mini = window_width < 1000.0;
         let recent_files = self.settings.recent_files.clone();
         let recent_folders = self.settings.recent_folders.clone();
         let theme_current = self.settings.theme.clone();
@@ -3335,6 +3354,151 @@ impl KodemoApp {
             | AiStatus::DownloadingModel => palette.warning,
             AiStatus::Unavailable(_) => palette.error,
             AiStatus::Off => palette.fg_faint,
+        };
+
+        // The whole menu bar collapses into one button on narrow windows;
+        // keeping it inline made the last menus paint under the right-hand
+        // controls at the minimum window width.
+        let top_menus = |ui: &mut Ui, command: &mut Option<Command>| {
+                    ui.menu_button(t(lang, "File", "Arquivo"), |ui| {
+                        ui.set_min_width(240.0);
+                        menu_item(ui, t(lang, "New File…", "Novo arquivo…"), "Ctrl+N", Command::NewFile, command);
+                        menu_item(ui, t(lang, "Open File…", "Abrir arquivo…"), "Ctrl+O", Command::OpenFile, command);
+                        menu_item(ui, t(lang, "Open Folder…", "Abrir pasta…"), "Ctrl+Shift+O", Command::OpenFolder, command);
+                        menu_item(ui, t(lang, "Rename Workspace…", "Renomear pasta de trabalho…"), "", Command::RenameWorkspace, command);
+                        ui.add_space(2.0);
+                        ui.menu_button(t(lang, "Open Recent", "Abrir recente"), |ui| {
+                            ui.set_min_width(300.0);
+                            if recent_files.is_empty() && recent_folders.is_empty() {
+                                ui.label(RichText::new(t(lang, "No recent items", "Nenhum item recente")).color(palette.fg_faint));
+                            }
+                            for file in recent_files.iter().take(10) {
+                                ui.horizontal(|ui| {
+                                    let label = util::trimmed_center(&format_relative(Path::new(file)), 58);
+                                    if ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(240.0, 0.0))).clicked() {
+                                        *command = Some(Command::OpenRecentFile(file.clone()));
+                                        ui.close_menu();
+                                    }
+                                    if icon_button(ui, Icon::Close, 16.0, &palette, t(lang, "Remove from recent files", "Remover dos arquivos recentes")).clicked() {
+                                        *command = Some(Command::ForgetRecent(file.clone(), false));
+                                        ui.close_menu();
+                                    }
+                                });
+                            }
+                            if !recent_folders.is_empty() {
+                                ui.separator();
+                                for folder in recent_folders.iter().take(6) {
+                                    ui.horizontal(|ui| {
+                                        let label = util::trimmed_center(&format_relative(Path::new(folder)), 58);
+                                        if ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(240.0, 0.0))).clicked() {
+                                            *command = Some(Command::OpenRecentFolder(folder.clone()));
+                                            ui.close_menu();
+                                        }
+                                        if icon_button(ui, Icon::Close, 16.0, &palette, t(lang, "Remove from recent folders", "Remover das pastas recentes")).clicked() {
+                                            *command = Some(Command::ForgetRecent(folder.clone(), true));
+                                            ui.close_menu();
+                                        }
+                                    });
+                                }
+                            }
+                            if !recent_files.is_empty() || !recent_folders.is_empty() {
+                                ui.separator();
+                                menu_item(ui, t(lang, "Clear Recent", "Limpar recentes"), "", Command::ClearRecent, command);
+                            }
+                        });
+                        ui.separator();
+                        menu_item(ui, t(lang, "Save", "Salvar"), "Ctrl+S", Command::Save, command);
+                        menu_item(ui, t(lang, "Save As…", "Salvar como…"), "Ctrl+Shift+S", Command::SaveAs, command);
+                        menu_item(ui, t(lang, "Save All", "Salvar tudo"), "", Command::SaveAll, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Close Editor", "Fechar editor"), "Ctrl+W", Command::CloseTab, command);
+                        menu_item(ui, t(lang, "Close Other Editors", "Fechar outros editores"), "", Command::CloseOthers, command);
+                        menu_item(ui, t(lang, "Close All Files and Project", "Fechar todos os arquivos e projeto"), "", Command::CloseAll, command);
+                        menu_item(ui, t(lang, "Close Project", "Fechar projeto"), "", Command::CloseProject, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Settings…", "Configurações…"), "Ctrl+,", Command::OpenSettings, command);
+                        menu_item(ui, t(lang, "Exit", "Sair"), "", Command::Exit, command);
+                    });
+
+                    ui.menu_button(t(lang, "Edit", "Editar"), |ui| {
+                        ui.set_min_width(240.0);
+                        menu_item(ui, t(lang, "Command Palette…", "Paleta de comandos…"), "Ctrl+Shift+P", Command::CommandPalette, command);
+                        menu_item(ui, t(lang, "Quick Open…", "Abrir rápido…"), "Ctrl+P", Command::QuickOpen, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Find in Files…", "Localizar nos arquivos…"), "Ctrl+Shift+F", Command::FindInFiles, command);
+                        menu_item(ui, t(lang, "Go to Line…", "Ir para linha…"), "Ctrl+G", Command::GoToLine, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Toggle Line Comment", "Comentar linha"), "Ctrl+/", Command::ToggleComment, command);
+                        menu_item(ui, t(lang, "CSS Design Tools…", "Ferramentas de design CSS…"), "Ctrl+Shift+D", Command::DesignTools, command);
+                        menu_item(ui, t(lang, "Copy Path", "Copiar caminho"), "", Command::CopyPath, command);
+                    });
+
+                    ui.menu_button(t(lang, "View", "Exibir"), |ui| {
+                        ui.set_min_width(240.0);
+                        menu_toggle(ui, t(lang, "Sidebar", "Barra lateral"), sidebar_active, "Ctrl+B", Command::ToggleSidebar, command);
+                        menu_toggle(ui, t(lang, "Panel", "Painel"), panel_active, "Ctrl+J", Command::TogglePanel, command);
+                        menu_toggle(ui, t(lang, "Live Preview", "Prévia ao vivo"), preview_active, "Ctrl+Alt+P", Command::TogglePreview, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Word Wrap", "Quebra de linha"), "", Command::ToggleWordWrap, command);
+                        menu_item(ui, t(lang, "Ghost Suggestions", "Sugestões fantasma"), "", Command::ToggleGhost, command);
+                        ui.separator();
+                        ui.menu_button(t(lang, "Theme", "Tema"), |ui| {
+                            for name in theme::theme_names() {
+                                let selected = theme_current == *name;
+                                if ui
+                                    .add(
+                                        egui::Button::new(format!(
+                                            "{} {}",
+                                            if selected { "●" } else { "○" },
+                                            theme_name(lang, name)
+                                        ))
+                                        .frame(false)
+                                        .min_size(Vec2::new(190.0, 0.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    *command = Some(Command::Theme((*name).to_owned()));
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        ui.separator();
+                        menu_item(ui, t(lang, "Zoom In", "Aumentar zoom"), "Ctrl+=", Command::ZoomIn, command);
+                        menu_item(ui, t(lang, "Zoom Out", "Diminuir zoom"), "Ctrl+-", Command::ZoomOut, command);
+                        menu_item(ui, t(lang, "Reset Zoom", "Redefinir zoom"), "Ctrl+0", Command::ZoomReset, command);
+                        menu_item(ui, t(lang, "Full Screen", "Tela cheia"), "F11", Command::ToggleFullscreen, command);
+                    });
+
+                    ui.menu_button(t(lang, "Run", "Executar"), |ui| {
+                        ui.set_min_width(240.0);
+                        menu_item(ui, t(lang, "Run Project", "Executar projeto"), "Ctrl+F5", Command::RunProject, command);
+                        menu_item(ui, t(lang, "Compile Project", "Compilar projeto"), "Ctrl+Shift+B", Command::CompileProject, command);
+                        menu_item(ui, t(lang, "Debug with AI", "Depurar com IA"), "", Command::DebugWithAi, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Start Live Preview", "Iniciar prévia ao vivo"), "Ctrl+Alt+P", Command::StartPreview, command);
+                        menu_item(ui, t(lang, "Reload Preview", "Recarregar prévia"), "F5", Command::ReloadPreview, command);
+                        menu_item(ui, t(lang, "Open in Browser", "Abrir no navegador"), "", Command::OpenInBrowser, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "PHP server + Adminer", "Servidor PHP + Adminer"), "", Command::TogglePhpAdminer, command);
+                        menu_item(ui, t(lang, "Import .sql as SQLite", "Importar .sql como SQLite"), "", Command::ImportSqlToSqlite, command);
+                        ui.separator();
+                        menu_item(ui, t(lang, "Toggle AI", "Alternar IA"), "", Command::ToggleAi, command);
+                        menu_item(ui, t(lang, "Restart AI Server", "Reiniciar servidor de IA"), "", Command::RestartAi, command);
+                    });
+
+                    ui.menu_button(t(lang, "Terminal", "Terminal"), |ui| {
+                        ui.set_min_width(240.0);
+                        menu_item(ui, t(lang, "Toggle Terminal", "Alternar terminal"), "Ctrl+`", Command::ToggleTerminal, command);
+                        menu_item(ui, t(lang, "New Terminal", "Novo terminal"), "Ctrl+Shift+`", Command::NewTerminal, command);
+                        menu_item(ui, t(lang, "Clear", "Limpar"), "", Command::ClearTerminal, command);
+                    });
+
+                    ui.menu_button(t(lang, "Help", "Ajuda"), |ui| {
+                        ui.set_min_width(240.0);
+                        menu_item(ui, t(lang, "Welcome", "Boas-vindas"), "", Command::OpenAbout, command);
+                        menu_item(ui, t(lang, "Keyboard Shortcuts", "Atalhos de teclado"), "", Command::OpenHelp, command);
+                        menu_item(ui, t(lang, "About Kodemo", "Sobre o Kodemo"), "", Command::OpenAbout, command);
+                    });
         };
 
         TopBottomPanel::top("kodemo-menubar")
@@ -3395,168 +3559,51 @@ impl KodemoApp {
                     ui.separator();
                     ui.add_space(4.0);
 
-                    ui.menu_button(t(lang, "File", "Arquivo"), |ui| {
-                        ui.set_min_width(240.0);
-                        menu_item(ui, t(lang, "New File…", "Novo arquivo…"), "Ctrl+N", Command::NewFile, &mut command);
-                        menu_item(ui, t(lang, "Open File…", "Abrir arquivo…"), "Ctrl+O", Command::OpenFile, &mut command);
-                        menu_item(ui, t(lang, "Open Folder…", "Abrir pasta…"), "Ctrl+Shift+O", Command::OpenFolder, &mut command);
-                        menu_item(ui, t(lang, "Rename Workspace…", "Renomear pasta de trabalho…"), "", Command::RenameWorkspace, &mut command);
-                        ui.add_space(2.0);
-                        ui.menu_button(t(lang, "Open Recent", "Abrir recente"), |ui| {
-                            ui.set_min_width(300.0);
-                            if recent_files.is_empty() && recent_folders.is_empty() {
-                                ui.label(RichText::new(t(lang, "No recent items", "Nenhum item recente")).color(palette.fg_faint));
-                            }
-                            for file in recent_files.iter().take(10) {
-                                ui.horizontal(|ui| {
-                                    let label = util::trimmed_center(&format_relative(Path::new(file)), 58);
-                                    if ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(240.0, 0.0))).clicked() {
-                                        command = Some(Command::OpenRecentFile(file.clone()));
-                                        ui.close_menu();
-                                    }
-                                    if icon_button(ui, Icon::Close, 16.0, &palette, t(lang, "Remove from recent files", "Remover dos arquivos recentes")).clicked() {
-                                        command = Some(Command::ForgetRecent(file.clone(), false));
-                                        ui.close_menu();
-                                    }
-                                });
-                            }
-                            if !recent_folders.is_empty() {
-                                ui.separator();
-                                for folder in recent_folders.iter().take(6) {
-                                    ui.horizontal(|ui| {
-                                        let label = util::trimmed_center(&format_relative(Path::new(folder)), 58);
-                                        if ui.add(egui::Button::new(label).frame(false).min_size(Vec2::new(240.0, 0.0))).clicked() {
-                                            command = Some(Command::OpenRecentFolder(folder.clone()));
-                                            ui.close_menu();
-                                        }
-                                        if icon_button(ui, Icon::Close, 16.0, &palette, t(lang, "Remove from recent folders", "Remover das pastas recentes")).clicked() {
-                                            command = Some(Command::ForgetRecent(folder.clone(), true));
-                                            ui.close_menu();
-                                        }
-                                    });
-                                }
-                            }
-                            if !recent_files.is_empty() || !recent_folders.is_empty() {
-                                ui.separator();
-                                menu_item(ui, t(lang, "Clear Recent", "Limpar recentes"), "", Command::ClearRecent, &mut command);
-                            }
+                    if mini {
+                        ui.menu_button("☰", |ui| {
+                            top_menus(ui, &mut command);
                         });
-                        ui.separator();
-                        menu_item(ui, t(lang, "Save", "Salvar"), "Ctrl+S", Command::Save, &mut command);
-                        menu_item(ui, t(lang, "Save As…", "Salvar como…"), "Ctrl+Shift+S", Command::SaveAs, &mut command);
-                        menu_item(ui, t(lang, "Save All", "Salvar tudo"), "", Command::SaveAll, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Close Editor", "Fechar editor"), "Ctrl+W", Command::CloseTab, &mut command);
-                        menu_item(ui, t(lang, "Close Other Editors", "Fechar outros editores"), "", Command::CloseOthers, &mut command);
-                        menu_item(ui, t(lang, "Close All Files and Project", "Fechar todos os arquivos e projeto"), "", Command::CloseAll, &mut command);
-                        menu_item(ui, t(lang, "Close Project", "Fechar projeto"), "", Command::CloseProject, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Settings…", "Configurações…"), "Ctrl+,", Command::OpenSettings, &mut command);
-                        menu_item(ui, t(lang, "Exit", "Sair"), "", Command::Exit, &mut command);
-                    });
+                    } else {
+                        top_menus(ui, &mut command);
+                    }
 
-                    ui.menu_button(t(lang, "Edit", "Editar"), |ui| {
-                        ui.set_min_width(240.0);
-                        menu_item(ui, t(lang, "Command Palette…", "Paleta de comandos…"), "Ctrl+Shift+P", Command::CommandPalette, &mut command);
-                        menu_item(ui, t(lang, "Quick Open…", "Abrir rápido…"), "Ctrl+P", Command::QuickOpen, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Find in Files…", "Localizar nos arquivos…"), "Ctrl+Shift+F", Command::FindInFiles, &mut command);
-                        menu_item(ui, t(lang, "Go to Line…", "Ir para linha…"), "Ctrl+G", Command::GoToLine, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Toggle Line Comment", "Comentar linha"), "Ctrl+/", Command::ToggleComment, &mut command);
-                        menu_item(ui, t(lang, "CSS Design Tools…", "Ferramentas de design CSS…"), "Ctrl+Shift+D", Command::DesignTools, &mut command);
-                        menu_item(ui, t(lang, "Copy Path", "Copiar caminho"), "", Command::CopyPath, &mut command);
-                    });
-
-                    ui.menu_button(t(lang, "View", "Exibir"), |ui| {
-                        ui.set_min_width(240.0);
-                        menu_toggle(ui, t(lang, "Sidebar", "Barra lateral"), sidebar_active, "Ctrl+B", Command::ToggleSidebar, &mut command);
-                        menu_toggle(ui, t(lang, "Panel", "Painel"), panel_active, "Ctrl+J", Command::TogglePanel, &mut command);
-                        menu_toggle(ui, t(lang, "Live Preview", "Prévia ao vivo"), preview_active, "Ctrl+Alt+P", Command::TogglePreview, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Word Wrap", "Quebra de linha"), "", Command::ToggleWordWrap, &mut command);
-                        menu_item(ui, t(lang, "Ghost Suggestions", "Sugestões fantasma"), "", Command::ToggleGhost, &mut command);
-                        ui.separator();
-                        ui.menu_button(t(lang, "Theme", "Tema"), |ui| {
-                            for name in theme::theme_names() {
-                                let selected = theme_current == *name;
-                                if ui
-                                    .add(
-                                        egui::Button::new(format!(
-                                            "{} {}",
-                                            if selected { "●" } else { "○" },
-                                            theme_name(lang, name)
-                                        ))
-                                        .frame(false)
-                                        .min_size(Vec2::new(190.0, 0.0)),
-                                    )
-                                    .clicked()
-                                {
-                                    command = Some(Command::Theme((*name).to_owned()));
-                                    ui.close_menu();
-                                }
-                            }
-                        });
-                        ui.separator();
-                        menu_item(ui, t(lang, "Zoom In", "Aumentar zoom"), "Ctrl+=", Command::ZoomIn, &mut command);
-                        menu_item(ui, t(lang, "Zoom Out", "Diminuir zoom"), "Ctrl+-", Command::ZoomOut, &mut command);
-                        menu_item(ui, t(lang, "Reset Zoom", "Redefinir zoom"), "Ctrl+0", Command::ZoomReset, &mut command);
-                        menu_item(ui, t(lang, "Full Screen", "Tela cheia"), "F11", Command::ToggleFullscreen, &mut command);
-                    });
-
-                    ui.menu_button(t(lang, "Run", "Executar"), |ui| {
-                        ui.set_min_width(240.0);
-                        menu_item(ui, t(lang, "Run Project", "Executar projeto"), "Ctrl+F5", Command::RunProject, &mut command);
-                        menu_item(ui, t(lang, "Compile Project", "Compilar projeto"), "Ctrl+Shift+B", Command::CompileProject, &mut command);
-                        menu_item(ui, t(lang, "Debug with AI", "Depurar com IA"), "", Command::DebugWithAi, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Start Live Preview", "Iniciar prévia ao vivo"), "Ctrl+Alt+P", Command::StartPreview, &mut command);
-                        menu_item(ui, t(lang, "Reload Preview", "Recarregar prévia"), "F5", Command::ReloadPreview, &mut command);
-                        menu_item(ui, t(lang, "Open in Browser", "Abrir no navegador"), "", Command::OpenInBrowser, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "PHP server + Adminer", "Servidor PHP + Adminer"), "", Command::TogglePhpAdminer, &mut command);
-                        menu_item(ui, t(lang, "Import .sql as SQLite", "Importar .sql como SQLite"), "", Command::ImportSqlToSqlite, &mut command);
-                        ui.separator();
-                        menu_item(ui, t(lang, "Toggle AI", "Alternar IA"), "", Command::ToggleAi, &mut command);
-                        menu_item(ui, t(lang, "Restart AI Server", "Reiniciar servidor de IA"), "", Command::RestartAi, &mut command);
-                    });
-
-                    ui.menu_button(t(lang, "Terminal", "Terminal"), |ui| {
-                        ui.set_min_width(240.0);
-                        menu_item(ui, t(lang, "Toggle Terminal", "Alternar terminal"), "Ctrl+`", Command::ToggleTerminal, &mut command);
-                        menu_item(ui, t(lang, "New Terminal", "Novo terminal"), "Ctrl+Shift+`", Command::NewTerminal, &mut command);
-                        menu_item(ui, t(lang, "Clear", "Limpar"), "", Command::ClearTerminal, &mut command);
-                    });
-
-                    ui.menu_button(t(lang, "Help", "Ajuda"), |ui| {
-                        ui.set_min_width(240.0);
-                        menu_item(ui, t(lang, "Welcome", "Boas-vindas"), "", Command::OpenAbout, &mut command);
-                        menu_item(ui, t(lang, "Keyboard Shortcuts", "Atalhos de teclado"), "", Command::OpenHelp, &mut command);
-                        menu_item(ui, t(lang, "About Kodemo", "Sobre o Kodemo"), "", Command::OpenAbout, &mut command);
-                    });
 
                     ui.add_space(8.0);
-                    if !compact {
+                    // Keep the CPU/RAM readout visible on laptop widths; the
+                    // flexible search field gives up space first.
+                    // The stats cluster sits at the left end of the right-hand
+                    // group. Below this width the menus plus that group need
+                    // more room than the bar has, which used to paint the
+                    // readout on top of the last menu. Laptop widths still
+                    // show it; only the minimum-width window hides it.
+                    // The readout is part of the flexible title bar: with the
+                    // menus collapsed there is room for it at every supported
+                    // width, and the search field gives up its pixels first.
+                    let show_stats = window_width >= 740.0;
+                    // The search field is not tied to the menu breakpoints: it
+                    // expands into every free pixel and simply disappears when
+                    // even 64 px are no longer available.
+                    if window_width >= 480.0 {
                         let run_width = title_run_width(ui, t(lang, "Run", "Executar"));
                         let show_energy = !tiny && window_width >= 1240.0;
-                        let show_stats = !tiny && window_width >= 1360.0;
                         // Include every right-side item in the reserve. If the
                         // search field can no longer fit, omit it instead of
                         // letting it slide under the CPU/RAM readout.
                         let right_reserve = if self.settings.custom_titlebar { 94.0 } else { 0.0 }
-                            + 140.0
+                            + 196.0
                             + run_width
-                            + 10.0
-                            + 40.0
-                            + if show_energy { 40.0 } else { 0.0 }
-                            + if show_stats { 121.0 } else { 0.0 }
-                            + 28.0;
-                        // The safety gutter and hard 280 px cap keep the field
-                        // from ever touching the stats cluster, even when a
-                        // translated label is wider than expected.
-                        let search_width =
-                            (ui.available_width() - right_reserve).clamp(0.0, 280.0);
-                        if search_width >= 96.0 {
+                            + 12.0
+                            + 46.0
+                            + if show_energy { 44.0 } else { 0.0 }
+                            + if show_stats { 129.0 } else { 0.0 }
+                            + 32.0;
+                        // The field takes every pixel the right-side cluster
+                        // does not need; it only shrinks when the CPU/RAM
+                        // readout would otherwise overlap it. The gutter keeps
+                        // translated labels from touching the stats cluster.
+                        let search_width = (ui.available_width() - right_reserve)
+                            .clamp(0.0, ui.available_width());
+                        if search_width >= 64.0 {
                             let (search_rect, search) = ui.allocate_exact_size(
                                 Vec2::new(search_width, 22.0),
                                 Sense::click(),
@@ -3583,9 +3630,19 @@ impl KodemoApp {
                             } else {
                                 t(lang, "Search files  Ctrl+P", "Buscar arquivos  Ctrl+P")
                             };
+                            // Wide fields read better left-aligned after the
+                            // glyph; narrow ones stay centred to save space.
+                            let (anchor, align) = if search_width >= 300.0 {
+                                (
+                                    Pos2::new(search_rect.left() + 26.0, search_rect.center().y),
+                                    Align2::LEFT_CENTER,
+                                )
+                            } else {
+                                (search_rect.center(), Align2::CENTER_CENTER)
+                            };
                             ui.painter().text(
-                                search_rect.center(),
-                                Align2::CENTER_CENTER,
+                                anchor,
+                                align,
                                 placeholder,
                                 FontId::proportional(11.0),
                                 palette.fg_faint,
@@ -3692,7 +3749,7 @@ impl KodemoApp {
                                 command = Some(Command::ToggleEnergySaver);
                             }
                         }
-                        if !tiny && window_width >= 1360.0 {
+                        if show_stats {
                             ui.add_space(5.0);
                             let (stats_rect, stats) = ui
                                 .allocate_exact_size(Vec2::new(108.0, 20.0), Sense::hover());
@@ -3831,8 +3888,19 @@ impl KodemoApp {
                         ui.label(RichText::new(warnings.to_string()).size(11.0).color(fg));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Right-aligned labels do not wrap; drop the least
+                        // important ones on narrow windows so the AI status is
+                        // never clipped at the edge.
+                        let wide = ctx.screen_rect().width() >= 900.0;
+                        // The elapsed counter is the first thing to go on a
+                        // narrow window; it kept the label clipped at the edge.
+                        let ai_text = if wide {
+                            ai_label.clone()
+                        } else {
+                            format!("● {ai_short}")
+                        };
                         ui.add_space(6.0);
-                        if ui.add(egui::Button::new(RichText::new(ai_label).size(10.5).color(ai_color)).frame(false)).on_hover_text(match &ai_status {
+                        if ui.add(egui::Button::new(RichText::new(ai_text).size(10.5).color(ai_color)).frame(false)).on_hover_text(match &ai_status {
                             AiStatus::Unavailable(err) => err.as_str(),
                             _ => t(lang, "Local Qwen completions", "Conclusões locais do Qwen"),
                         }).clicked() {
@@ -3840,12 +3908,14 @@ impl KodemoApp {
                         }
                         ui.add_space(8.0);
                         ui.label(RichText::new(format!("Ln {line}, Col {col}")).size(11.0).color(fg));
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(language).size(11.0).color(fg));
-                        ui.add_space(8.0);
-                        ui.label(RichText::new("UTF-8").size(11.0).color(fg));
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(format!("Spaces: {}", self.settings.tab_size)).size(11.0).color(fg));
+                        if wide {
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(language).size(11.0).color(fg));
+                            ui.add_space(8.0);
+                            ui.label(RichText::new("UTF-8").size(11.0).color(fg));
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(format!("Spaces: {}", self.settings.tab_size)).size(11.0).color(fg));
+                        }
                         ui.add_space(8.0);
                         if inline_icon_button(ui, Icon::Settings, 18.0, fg, t(lang, "Settings", "Configurações")).clicked() {
                             command = Some(Command::OpenSettings);
@@ -3925,6 +3995,24 @@ impl KodemoApp {
         }
     }
 
+    /// Sidebar width for the current activity. The AI assistant is allowed to
+    /// be wider so its pickers and chat bubbles do not wrap on every word.
+    fn sidebar_target_width(&self) -> f32 {
+        if self.activity == Activity::Ai {
+            self.settings.ai_sidebar_width
+        } else {
+            self.settings.sidebar_width
+        }
+    }
+
+    fn set_sidebar_target_width(&mut self, width: f32) {
+        if self.activity == Activity::Ai {
+            self.settings.ai_sidebar_width = width;
+        } else {
+            self.settings.sidebar_width = width;
+        }
+    }
+
     fn show_sidebar(&mut self, ctx: &egui::Context) {
         let palette = self.palette.clone();
         let animation_time = if self.settings.animations { 0.18 } else { 0.0 };
@@ -3947,7 +4035,9 @@ impl KodemoApp {
         // An explicit edge handle is more reliable than relying on the
         // side-panel splitter, which can be overpainted by the content child.
         if !animating && self.show_sidebar && !self.overlay_open(ctx) {
-            let edge = 46.0 + self.settings.sidebar_width.min((ctx.screen_rect().width() - 160.0).max(150.0));
+            let edge = 46.0 + self
+                .sidebar_target_width()
+                .min((ctx.screen_rect().width() - 160.0).max(150.0));
             let pointer = ctx.input(|i| i.pointer.interact_pos());
             let over_edge = pointer
                 .map(|p| (p.x - edge).abs() <= 4.0 && p.y > 34.0)
@@ -3957,8 +4047,8 @@ impl KodemoApp {
                     if let Some(p) = pointer {
                         let width = (p.x - 46.0)
                             .clamp(150.0, 520.0_f32.min((ctx.screen_rect().width() - 120.0).max(150.0)));
-                        if (width - self.settings.sidebar_width).abs() > 0.5 {
-                            self.settings.sidebar_width = width;
+                        if (width - self.sidebar_target_width()).abs() > 0.5 {
+                            self.set_sidebar_target_width(width);
                             self.settings_dirty = true;
                         }
                     }
@@ -3973,7 +4063,7 @@ impl KodemoApp {
             }
         }
         let max_width = (ctx.screen_rect().width() - 120.0).clamp(150.0, 520.0);
-        let full_width = self.settings.sidebar_width.clamp(150.0_f32.min(max_width), max_width);
+        let full_width = self.sidebar_target_width().clamp(150.0_f32.min(max_width), max_width);
         let width = (full_width * t).max(1.0);
         let id = if animating {
             Id::new("kodemo-sidebar-anim")
@@ -4508,6 +4598,9 @@ impl KodemoApp {
         let palette = self.palette.clone();
         let lang = self.lang();
         let pad = sidebar_pad(ui);
+        // On short windows the explainer card and footer would push the
+        // composer (and its Send button) below the visible sidebar.
+        let compact_panel = ui.available_height() < 620.0;
         let status = self.ai.status.clone();
         let detected_language = self
             .ai
@@ -4569,6 +4662,23 @@ impl KodemoApp {
             .outer_margin(Margin::symmetric(pad as i8, 0))
             .inner_margin(Margin::symmetric(10, 9))
             .show(ui, |ui| {
+                if compact_panel {
+                    // One line keeps the model/endpoint visible without
+                    // occupying the space the composer needs.
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!(
+                                "{}: {}",
+                                t(lang, "Model", "Modelo"),
+                                util::trimmed_center(&self.settings.ai_model, 30)
+                            ))
+                            .size(10.0)
+                            .color(palette.fg_faint),
+                        )
+                        .wrap(),
+                    );
+                    return;
+                }
                 ui.set_max_width((ui.available_width()).max(80.0));
                 ui.add(
                     egui::Label::new(
@@ -4754,7 +4864,7 @@ impl KodemoApp {
             ui.add_space(pad);
             ui.label(RichText::new(t(lang, "Ghost", "Fantasma")).size(10.0).color(palette.fg_faint));
             ComboBox::from_id_salt("kodemo-ai-ghost-model-switch")
-                .selected_text(util::trimmed_center(&current_code, 28))
+                .selected_text(util::trimmed_center(&current_code, 17))
                 .width((ui.available_width() - pad - 52.0).max(100.0))
                 .show_ui(ui, |ui| {
                     if code_models.is_empty() {
@@ -4772,7 +4882,7 @@ impl KodemoApp {
             ui.add_space(pad);
             ui.label(RichText::new(t(lang, "Chat", "Conversa")).size(10.0).color(palette.fg_faint));
             ComboBox::from_id_salt("kodemo-ai-chat-model-switch")
-                .selected_text(util::trimmed_center(&current_chat, 28))
+                .selected_text(util::trimmed_center(&current_chat, 17))
                 .width((ui.available_width() - pad - 52.0).max(100.0))
                 .show_ui(ui, |ui| {
                     if chat_models.is_empty() {
@@ -4822,16 +4932,17 @@ impl KodemoApp {
             self.ai.restart_chat(&self.settings);
         }
 
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            ui.add_space(pad);
-            ui.label(
-                RichText::new(t(lang, "CHAT", "CONVERSA"))
-                    .size(9.4)
-                    .strong()
-                    .color(palette.fg_faint),
-            );
-            if self.chat_busy {
+        if !compact_panel {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.label(
+                    RichText::new(t(lang, "CHAT", "CONVERSA"))
+                        .size(9.4)
+                        .strong()
+                        .color(palette.fg_faint),
+                );
+                if self.chat_busy {
                 ui.spinner();
             } else {
                 let (dot, color) = match self.ai.chat_status {
@@ -4840,10 +4951,12 @@ impl KodemoApp {
                     AiStatus::Unavailable(_) => ("●", palette.error),
                     _ => ("○", palette.fg_faint),
                 };
-                ui.label(RichText::new(dot).size(9.0).color(color));
-            }
-        });
-        let chat_height = (ui.available_height() * 0.42).clamp(130.0, 520.0);
+                    ui.label(RichText::new(dot).size(9.0).color(color));
+                }
+            });
+        }
+        let chat_floor = if compact_panel { 70.0 } else { 90.0 };
+        let chat_height = (ui.available_height() * 0.42).clamp(chat_floor, 520.0);
         // Measure outside the ScrollArea: inside it the available width can be
         // unbounded and bubbles then lay their text out past the sidebar edge.
         // Both side paddings are part of the budget, so a wide bubble cannot
@@ -4963,8 +5076,11 @@ impl KodemoApp {
             + 22.0)
             .clamp(52.0, 92.0);
         let room = ui.available_width() - pad * 2.0;
+        // Wrap the Send button under the field whenever the text area would be
+        // squeezed by it, including wider translated labels.
+        let stack_send = room < button_width + 190.0;
         let mut focus_chat = false;
-        if room < 270.0 {
+        if stack_send {
             ui.vertical(|ui| {
                 ui.add_space(1.0);
                 ui.horizontal(|ui| {
@@ -5053,6 +5169,7 @@ impl KodemoApp {
             }
         });
         ui.add_space(6.0);
+        if ui.available_height() > 34.0 {
         ui.horizontal(|ui| {
             ui.add_space(pad);
             if ui
@@ -5080,27 +5197,30 @@ impl KodemoApp {
                 self.pending_command = Some(Command::OpenSettings);
             }
         });
-        ui.add_space(10.0);
-        ui.horizontal(|ui| {
-            ui.add_space(pad);
-            ui.label(
-                RichText::new(t(lang, "Press Tab to accept a suggestion.", "Pressione Tab para aceitar uma sugestão."))
-                    .size(10.2)
-                    .color(palette.fg_faint),
-            );
-        });
+        }
+        if !compact_panel {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                ui.label(
+                    RichText::new(t(lang, "Press Tab to accept a suggestion.", "Pressione Tab para aceitar uma sugestão."))
+                        .size(10.2)
+                        .color(palette.fg_faint),
+                );
+            });
+        }
     }
 
     fn show_bottom_panel(&mut self, ctx: &egui::Context) {
         let palette = self.palette.clone();
         let lang = self.lang();
-        let slide_time = if self.settings.animations { 0.24 } else { 0.0 };
+        let slide_time = if self.settings.animations { 0.22 } else { 0.0 };
         let slide_t = if slide_time > 0.0 {
             ctx.animate_bool_with_time_and_easing(
                 Id::new("kodemo-bottom-slide"),
                 self.show_panel,
                 slide_time,
-                egui::emath::easing::cubic_in_out,
+                egui::emath::easing::sin_in_out,
             )
         } else if self.show_panel {
             1.0
@@ -5125,12 +5245,27 @@ impl KodemoApp {
             .max_height(460.0)
             .frame(Frame::NONE.fill(palette.panel))
             .show(ctx, |ui| {
-                // Fade the contents while the panel slides so closing feels
-                // like one motion instead of a height snap followed by text.
-                if animating {
-                    ui.set_opacity(slide_t.clamp(0.0, 1.0));
-                }
-                ui.spacing_mut().item_spacing.y = 2.0;
+                // The panel grows upward from the bottom edge. Draw its body
+                // shifted down by the height it is still missing so the text
+                // rides that edge: up while opening, down while closing. This
+                // replaces the old squeeze-and-fade, which looked like lag.
+                let offset = if animating {
+                    (1.0 - slide_t) * full_height
+                } else {
+                    0.0
+                };
+                let body_rect = ui.max_rect().translate(Vec2::new(0.0, offset));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(body_rect)
+                        .layout(Layout::top_down(Align::Min)),
+                    |ui| {
+                        if animating {
+                            // Fade in quickly; the slide itself carries the
+                            // motion, so a long fade only reads as sluggishness.
+                            ui.set_opacity((slide_t * 1.8).clamp(0.0, 1.0));
+                        }
+                        ui.spacing_mut().item_spacing.y = 2.0;
                 ui.horizontal(|ui| {
                     ui.add_space(7.0);
                     for (tab, label) in [
@@ -5318,10 +5453,12 @@ impl KodemoApp {
                 // from the space available: without this the two rounded
                 // differently and the panel crept smaller on every repaint
                 // (which a mouse hover over the editor triggered).
-                let leftover = ui.available_height();
-                if leftover > 0.0 {
-                    ui.add_space(leftover);
-                }
+                        let leftover = ui.available_height();
+                        if leftover > 0.0 {
+                            ui.add_space(leftover);
+                        }
+                    },
+                );
             });
         if close {
             self.show_panel = false;
@@ -5921,9 +6058,26 @@ impl KodemoApp {
                                 .pointer_hover_pos()
                                 .is_some_and(|pos| scroll.inner_rect.contains(pos));
                             if over {
-                                let delta = ui.ctx().input(|i| i.smooth_scroll_delta.y);
-                                if delta.abs() > 1.0 {
-                                    wheel_tab = Some(if delta < 0.0 { 1 } else { -1 });
+                                // egui spreads one wheel notch over several
+                                // frames. Reacting to each frame switched tabs
+                                // almost instantly, which flashed the strip.
+                                // Accumulate one notch, then pause so momentum
+                                // scrolling cannot hop through every tab.
+                                let (raw, now) = ui.ctx().input(|i| (i.raw_scroll_delta.y, i.time));
+                                if raw.abs() > 0.01 {
+                                    if (raw > 0.0) != (self.tab_wheel_accum > 0.0)
+                                        || now - self.tab_wheel_time > 0.4
+                                    {
+                                        self.tab_wheel_accum = 0.0;
+                                    }
+                                    self.tab_wheel_accum += raw;
+                                    self.tab_wheel_time = now;
+                                }
+                                let cooled = now - self.tab_wheel_last_switch > 0.16;
+                                if self.tab_wheel_accum.abs() >= 50.0 && cooled {
+                                    wheel_tab = Some(if self.tab_wheel_accum < 0.0 { 1 } else { -1 });
+                                    self.tab_wheel_accum = 0.0;
+                                    self.tab_wheel_last_switch = now;
                                 }
                             }
                         },
@@ -6123,6 +6277,17 @@ impl KodemoApp {
             return;
         };
         let title = self.docs[index].title.clone();
+        if self.media_audio.as_ref().map(|(p, _)| p) != Some(&path) {
+            if let Some((_, mut child)) = self.media_audio.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        if let Some((_, child)) = self.media_audio.as_mut() {
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                self.media_audio = None;
+            }
+        }
         if kind != crate::preview::Kind::Audio
             && self.media_texture.as_ref().map(|(p, _, _)| p) != Some(&path)
             && self.media_error.as_deref() != Some(path.as_path())
@@ -6172,6 +6337,7 @@ impl KodemoApp {
                     ui.add_space(12.0);
                     let max_width = (ui.available_width() - 36.0).clamp(160.0, 900.0);
                     if kind == crate::preview::Kind::Audio {
+                        let playing = self.media_audio.is_some();
                         preview::popup_frame(&palette).show(ui, |ui| {
                             ui.set_width(max_width.min(520.0));
                             ui.horizontal(|ui| {
@@ -6187,20 +6353,40 @@ impl KodemoApp {
                                 icons::draw(
                                     ui.painter(),
                                     egui::Rect::from_center_size(play_rect.center(), Vec2::splat(18.0)),
-                                    Icon::Play,
+                                    if playing { Icon::Stop } else { Icon::Play },
                                     palette.accent_fg,
                                     1.5,
                                 );
                                 if play.clicked() {
-                                    fs_util::open_external(&path.display().to_string());
+                                    if playing {
+                                        if let Some((_, mut child)) = self.media_audio.take() {
+                                            let _ = child.kill();
+                                            let _ = child.wait();
+                                        }
+                                    } else if let Some(child) = spawn_media_audio(&path) {
+                                        self.media_audio = Some((path.clone(), child));
+                                    } else {
+                                        fs_util::open_external(&path.display().to_string());
+                                    }
                                 }
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(&title).size(12.0).strong().color(palette.fg));
-                                    ui.label(RichText::new(t(lang, "Audio preview", "Prévia de áudio")).size(9.8).color(palette.fg_faint));
+                                    ui.label(
+                                        RichText::new(if playing {
+                                            t(lang, "Playing in Kodemo", "Reproduzindo no Kodemo")
+                                        } else {
+                                            t(lang, "Audio preview", "Prévia de áudio")
+                                        })
+                                        .size(9.8)
+                                        .color(if playing { palette.accent } else { palette.fg_faint }),
+                                    );
                                 });
                             });
                             ui.add_space(8.0);
-                            preview::draw_waveform(ui, &path, &palette, false, max_width.min(520.0) - 24.0);
+                            preview::draw_waveform(ui, &path, &palette, playing, max_width.min(520.0) - 24.0);
+                            if playing {
+                                ui.ctx().request_repaint_after(Duration::from_millis(120));
+                            }
                         });
                     } else if let Some((_, texture, texture_size)) = self.media_texture.as_ref() {
                         let scale = (max_width / texture_size.x)
@@ -10053,6 +10239,44 @@ fn color_wheel(ui: &mut Ui, color: &mut Color32) {
         square.top() + (1.0 - hsva.v) * square.height(),
     );
     painter.circle_stroke(cursor, 4.0, Stroke::new(2.0_f32, Color32::WHITE));
+}
+
+/// Start an inline audio preview for the media editor. mpv is preferred for
+/// broad codec support; ffplay is the fallback when mpv is not installed.
+fn spawn_media_audio(path: &std::path::Path) -> Option<std::process::Child> {
+    let path = path.to_string_lossy().to_string();
+    for (program, args) in [
+        (
+            "mpv",
+            vec![
+                "--no-video".to_owned(),
+                "--really-quiet".to_owned(),
+                "--force-window=no".to_owned(),
+                path.clone(),
+            ],
+        ),
+        (
+            "ffplay",
+            vec![
+                "-nodisp".to_owned(),
+                "-autoexit".to_owned(),
+                "-loglevel".to_owned(),
+                "quiet".to_owned(),
+                path.clone(),
+            ],
+        ),
+    ] {
+        if let Ok(child) = std::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            return Some(child);
+        }
+    }
+    None
 }
 
 fn hsv_color(h: f32, s: f32, v: f32, alpha: u8) -> Color32 {

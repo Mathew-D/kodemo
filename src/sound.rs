@@ -51,9 +51,10 @@ pub fn play(sound: Sound) {
     let Ok(mut last) = LAST_CUE.lock() else {
         return;
     };
-    if last.is_some_and(|(previous, at)| {
-        previous == sound && now.duration_since(at) < Duration::from_millis(120)
-    }) {
+    // Drop any cue that lands almost on top of another one. Two players
+    // started together can crackle even when the sounds differ, so the gate
+    // is global rather than per-sound.
+    if last.is_some_and(|(_, at)| now.duration_since(at) < Duration::from_millis(55)) {
         return;
     }
     *last = Some((sound, now));
@@ -64,9 +65,9 @@ pub fn play(sound: Sound) {
     // pw-play/paplay/aplay start in a few milliseconds for PCM and request a
     // small device latency. The decoder players stay as a last resort.
     let players: &[(&str, &[&str])] = &[
-        ("pw-play", &["--latency", "40ms"]),
-        ("paplay", &["--latency-msec=40"]),
-        ("aplay", &["-q", "-B", "80000"]),
+        ("pw-play", &["--latency", "15ms"]),
+        ("paplay", &["--latency-msec=15"]),
+        ("aplay", &["-q", "-B", "40000"]),
         ("mpv", &["--no-video", "--really-quiet", "--no-terminal"]),
         ("ffplay", &["-nodisp", "-autoexit", "-loglevel", "quiet"]),
     ];

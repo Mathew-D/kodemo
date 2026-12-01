@@ -103,6 +103,9 @@ pub struct AiEngine {
     request_start: usize,
     /// The text before the caret on its line when the request was sent.
     request_line: String,
+    /// Trimmed lines already present in the document for the pending request,
+    /// so ghost text adds something new instead of repeating existing code.
+    request_seen_lines: std::collections::HashSet<String>,
     /// Last completion and its start. Re-requesting at the same caret can
     /// return the same line again; a dismissed ghost must not pop back.
     last_completion: Option<(usize, String)>,
@@ -160,6 +163,7 @@ impl AiEngine {
             request_language: None,
             download_result: None,
             last_activity: Instant::now(),
+            request_seen_lines: std::collections::HashSet::new(),
             boost: 0,
             chat_pending: None,
             chat_result: None,
@@ -397,6 +401,25 @@ impl AiEngine {
             });
     }
 
+    /// Stop the Base model after a long idle period. Ghost text starts it
+    /// again on the next keystroke, so an idle IDE does not keep hundreds of
+    /// megabytes of weights resident.
+    pub fn release_if_idle(&mut self, idle: Duration) -> bool {
+        if self.server.is_none() || self.status != AiStatus::Ready {
+            return false;
+        }
+        if self.pending_seq.is_some() || self.suggestion.is_some() {
+            self.last_activity = Instant::now();
+            return false;
+        }
+        if self.last_activity.elapsed() < idle {
+            return false;
+        }
+        self.stop_server();
+        self.status = AiStatus::Off;
+        true
+    }
+
     pub fn chat_ready(&self) -> bool {
         self.chat_status == AiStatus::Ready
     }
@@ -602,7 +625,11 @@ impl AiEngine {
                                 self.status = AiStatus::Ready;
                                 self.last_error = None;
                                 let max_lines = 1 + self.boost as usize * 4;
-                                if let Some(text) = sanitize(&raw, max_lines) {
+                                if let Some(text) = sanitize(&raw, max_lines)
+                                    .and_then(|text| {
+                                        without_existing_lines(&text, &self.request_seen_lines)
+                                    })
+                                {
                                     // A small model sometimes echoes the line
                                     // already before the caret, or loops on one
                                     // of the previous lines. Inserting those
@@ -658,6 +685,27 @@ impl AiEngine {
         if !self.enabled || self.pending_seq.is_some() {
             return;
         }
+        // The idle watchdog stops llama-server to free its model. The first
+        // keystroke after that starts it again and returns; the suggestion for
+        // this position arrives through the usual ServerReady reschedule.
+        let needs_server = self.server.is_none()
+            && self.auto_start
+            && self.status == AiStatus::Off
+            && self.endpoint.contains("127.0.0.1");
+        if needs_server {
+            self.configure(settings);
+            if self.server.is_some() {
+                return;
+            }
+        }
+        // Remember every real statement in the document. A small base model
+        // likes to re-emit a neighbouring line; those duplicates are filtered
+        // out when the answer arrives.
+        self.request_seen_lines = text
+            .lines()
+            .map(|line| line.trim().to_owned())
+            .filter(|line| line.len() > 4 && line.chars().any(|ch| ch.is_alphanumeric()))
+            .collect();
         let before_cursor: String = text.chars().take(cursor_char).collect();
         let line_prefix: String = before_cursor
             .rsplit('\n')
@@ -768,6 +816,12 @@ impl AiEngine {
             .arg("128")
             .arg("-np")
             .arg("1")
+            // 8-bit KV cache halves the attention memory of the context on
+            // low-RAM machines; the quality cost for completions is negligible.
+            .arg("-ctk")
+            .arg("q8_0")
+            .arg("-ctv")
+            .arg("q8_0")
             .arg("-ngl")
             .arg("0")
             .arg("--prio")
@@ -994,8 +1048,12 @@ fn completion_request(
     // FIM models become deterministic at very low temperatures and repeat the
     // last line over and over. A little higher temperature keeps the suggestion
     // on-topic while giving the next logical line room to vary.
-    let temperature = if chat { 0.65 } else { 0.18 };
-    let repeat_penalty = if chat { 1.08 } else { 1.08 };
+    // A very low temperature made the base model copy the closest line in the
+    // file. Slightly hotter sampling plus presence/frequency penalties keeps
+    // suggestions novel while FIM anchors them to the caret.
+    let temperature = if chat { 0.65 } else { 0.3 };
+    let repeat_penalty = if chat { 1.08 } else { 1.12 };
+    let (presence_penalty, frequency_penalty) = if chat { (0.0, 0.0) } else { (0.45, 0.25) };
     let body = if target.path.contains("api/generate") {
         json!({
             "model": model,
@@ -1009,6 +1067,8 @@ fn completion_request(
                 "top_k": 32,
                 "min_p": 0.03,
                 "repeat_penalty": repeat_penalty,
+                "presence_penalty": presence_penalty,
+                "frequency_penalty": frequency_penalty,
                 "stop": stops
             }
         })
@@ -1019,6 +1079,8 @@ fn completion_request(
             "max_tokens": max_tokens,
             "temperature": temperature,
             "top_p": 0.93,
+            "presence_penalty": presence_penalty,
+            "frequency_penalty": frequency_penalty,
             "stream": false,
             "stop": stops
         })
@@ -1031,6 +1093,8 @@ fn completion_request(
             "top_k": 32,
             "min_p": 0.03,
             "repeat_penalty": repeat_penalty,
+            "presence_penalty": presence_penalty,
+            "frequency_penalty": frequency_penalty,
             "cache_prompt": true,
             "stream": false,
             "stop": stops
@@ -1169,6 +1233,32 @@ fn sanitize(raw: &str, max_lines: usize) -> Option<String> {
     *first = first.trim_start_matches('`').trim_start().to_owned();
     let out = kept.join("\n");
     if out.trim().is_empty() || out.chars().all(|c| !c.is_alphanumeric()) {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Drop suggested lines that already exist verbatim in the document. Short
+/// structural lines (`}`, `});`, `end`) are kept, since repeating those is
+/// normal code rather than a copy of a whole statement.
+fn without_existing_lines(
+    text: &str,
+    existing: &std::collections::HashSet<String>,
+) -> Option<String> {
+    let mut kept: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let structural = trimmed.len() <= 4 || !trimmed.chars().any(|ch| ch.is_alphanumeric());
+        if structural || !existing.contains(trimmed) {
+            kept.push(line);
+        }
+    }
+    while kept.last().is_some_and(|line| line.trim().is_empty()) {
+        kept.pop();
+    }
+    let out = kept.join("\n");
+    if out.trim().is_empty() {
         None
     } else {
         Some(out)
@@ -1321,7 +1411,7 @@ pub fn download_model_blocking(quant: &str) -> Result<PathBuf, String> {
     if !downloaded {
         return Err(last_error);
     }
-    if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) < 100_000_000 {
+    if !crate::installer::gguf_is_valid(&partial) {
         let _ = fs::remove_file(&partial);
         return Err("The downloaded model file is incomplete.".to_owned());
     }
@@ -1339,21 +1429,34 @@ pub fn download_instruct_model_blocking(quant: &str) -> Result<PathBuf, String> 
         return Ok(target);
     }
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create the model folder: {e}"))?;
-    let url = format!(
-        "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/{name}"
-    );
+    let urls = [
+        format!("https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/{name}"),
+        format!("https://hf-mirror.com/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/{name}"),
+        format!(
+            "https://modelscope.cn/models/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/master/{name}"
+        ),
+    ];
     let partial = target.with_extension("gguf.part");
-    let status = Command::new("curl")
-        .args(["-fL", "--retry", "2", "--connect-timeout", "20", "-o"])
-        .arg(&partial)
-        .arg(&url)
-        .status()
-        .map_err(|e| format!("curl is required to download the model: {e}"))?;
-    if !status.success() {
+    let mut last_error = String::new();
+    let mut downloaded = false;
+    for url in urls {
+        let status = Command::new("curl")
+            .args(["-fL", "--retry", "2", "--connect-timeout", "20", "-o"])
+            .arg(&partial)
+            .arg(&url)
+            .status()
+            .map_err(|e| format!("curl is required to download the model: {e}"))?;
+        if status.success() {
+            downloaded = true;
+            break;
+        }
+        last_error = format!("Model download failed ({status}) from {url}.");
         let _ = fs::remove_file(&partial);
-        return Err(format!("Model download failed ({status})."));
     }
-    if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) < 100_000_000 {
+    if !downloaded {
+        return Err(last_error);
+    }
+    if !crate::installer::gguf_is_valid(&partial) {
         let _ = fs::remove_file(&partial);
         return Err("The downloaded model file is incomplete.".to_owned());
     }
@@ -1429,6 +1532,19 @@ mod tests {
         let endpoint = Endpoint::parse("http://127.0.0.1:8090").unwrap();
         assert_eq!(endpoint.path, "/completion");
         assert_eq!(endpoint.port, 8090);
+    }
+
+    #[test]
+    fn ghost_text_skips_lines_already_in_the_file() {
+        let existing: std::collections::HashSet<String> =
+            ["let x = 1;", "println!(\"hi\");", "}"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        let fresh = without_existing_lines("let y = 2;\nlet x = 1;\n}", &existing)
+            .expect("keeps the new statement");
+        assert_eq!(fresh, "let y = 2;\n}");
+        assert!(without_existing_lines("let x = 1;\nprintln!(\"hi\");", &existing).is_none());
     }
 
     #[test]

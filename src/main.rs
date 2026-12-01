@@ -238,14 +238,46 @@ fn main() {
 
 fn print_help() {
     println!(
-        "Kodemo {version} — native Rust IDE for modest machines\n\n\
-USAGE:\n  kodemo [FOLDER] [OPTIONS]\n\n\
-OPTIONS:\n  -h, --help              Show this help and exit\n  -V, --version           Print the version\n      --software          Force Mesa software OpenGL rendering\n      --setup             Open the graphical first-run setup\n      --setup --tui       Run the text setup instead\n      --apply-setup ...   Save installer choices (theme/render/ai/webkit/quant/font)\n      --download-model [q4_0|q4_k_m]        Download the code-only Qwen Coder model\n      --download-instruct [q4_0|q4_k_m]     Download the optional chat model\n            --setup-done        Show the “Your setup is done!” window\n\
-      --no-setup          Skip the automatic first-run wizard\n\
-n\
-FILES:\n  Settings: {config}\n  Models:   ~/.local/share/kodemo/models\n  Cache:    ~/.cache/kodemo\n\n\
-Shortcuts: Ctrl+S save · Ctrl+P quick open · Ctrl+Shift+P commands · Ctrl+` terminal\n\
-           Ctrl+= / Ctrl+- editor zoom · Tab accept AI suggestion · F5 reload preview",
+        r#"Kodemo {version} — a native Rust IDE for modest machines
+
+Kodemo opens a folder and gives you syntax highlighting, an integrated
+terminal, a live web preview, optional local-AI ghost text and sidebar chat.
+It runs natively on the GPU (with a Mesa software fallback) and keeps every
+model, setting and cache inside your home folder.
+
+USAGE
+  kodemo [FOLDER] [OPTIONS]
+
+ARGUMENTS
+  FOLDER                    Folder to open as the workspace
+
+OPTIONS
+  -h, --help                Show this help and exit
+  -V, --version             Print the version and exit
+      --software            Force Mesa software OpenGL rendering
+      --no-setup            Skip the first-run setup wizard
+      --setup               Open the graphical setup wizard
+      --setup --tui         Run setup in the terminal instead
+      --setup-done          Show the “Your setup is done!” window
+      --apply-setup ...     Save installer choices without prompting
+                            (--theme, --render, --ai, --webkit, --quant,
+                             --font, --instruct)
+      --download-model [q4_0|q4_k_m]
+                            Install the Coder Base model used for ghost text
+      --download-instruct [q4_0|q4_k_m]
+                            Install the Coder Instruct model used by chat
+
+FILES
+  Settings   {config}
+  Models     ~/.local/share/kodemo/models
+  Cache      ~/.cache/kodemo
+
+SHORTCUTS
+  Ctrl+S save              Ctrl+P quick open      Ctrl+Shift+P commands
+  Ctrl+` terminal          F5 reload preview      Tab accept ghost text
+  Ctrl+= / Ctrl+-          Zoom the editor in and out
+
+The system application is installed as Kodemo; the shell command is kodemo."#,
         version = env!("CARGO_PKG_VERSION"),
         config = Settings::path().display()
     );

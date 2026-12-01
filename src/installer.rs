@@ -154,22 +154,35 @@ pub fn download_model(
         return Ok(target);
     }
     let urls = model_mirrors(instruct, &name, quant);
-    let url = fastest(&urls).ok_or_else(|| {
-        "None of the Qwen mirrors answered. Check your connection or download the GGUF manually."
-            .to_owned()
-    })?;
-    let _ = tx.send(Event::Progress(Progress {
-        fraction: 0.01,
-        message: format!("Downloading from {}", mirror_label(&url)),
-    }));
+    let fastest_url = fastest(&urls);
+    // Try the fastest mirror first, then every other one, so a single broken
+    // mirror cannot fail the install.
+    let mut ordered: Vec<String> = fastest_url.iter().cloned().collect();
+    ordered.extend(urls.iter().filter(|url| Some(*url) != fastest_url.as_ref()).cloned());
     let partial = target.with_extension("gguf.part");
-    download_to(&url, &partial, tx, 0.02, 0.98, "Downloading Qwen 0.5B")?;
-    if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) < 100_000_000 {
+    let mut last_error = String::from(
+        "None of the Qwen mirrors answered. Check your connection or download the GGUF manually.",
+    );
+    for url in &ordered {
+        let _ = tx.send(Event::Progress(Progress {
+            fraction: 0.01,
+            message: format!("Downloading from {}", mirror_label(url)),
+        }));
+        match download_to(url, &partial, tx, 0.02, 0.98, "Downloading Qwen 0.5B") {
+            Ok(()) if gguf_is_valid(&partial) => {
+                fs::rename(&partial, &target)
+                    .map_err(|e| format!("move model into place: {e}"))?;
+                return Ok(target);
+            }
+            Ok(()) => {
+                last_error =
+                    "The downloaded file is not a valid GGUF model.".to_owned();
+            }
+            Err(err) => last_error = err,
+        }
         let _ = fs::remove_file(&partial);
-        return Err("The downloaded model is incomplete; try another mirror.".to_owned());
     }
-    fs::rename(&partial, &target).map_err(|e| format!("move model into place: {e}"))?;
-    Ok(target)
+    Err(last_error)
 }
 
 pub fn download_llama(tx: &Sender<Event>) -> Result<PathBuf, String> {
@@ -387,6 +400,19 @@ fn find_file(root: &Path, name: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// A real GGUF begins with the magic bytes `GGUF`. Checking this catches HTML
+/// error pages and truncated downloads before they are installed.
+pub fn gguf_is_valid(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    if file.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    &magic == b"GGUF" && fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 100_000_000
 }
 
 fn mirror_label(url: &str) -> &str {

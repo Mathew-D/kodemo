@@ -53,6 +53,10 @@ Ghost text fades in token by token in an opaque, bordered block, so it never sit
 
 Embedded WebKitGTK panel for live-previewing HTML, CSS, and JS. Serves your workspace on a local port, or opens the last `.html` file directly with `file://` when no folder is open, so its relative assets still resolve. The header reports the live viewport resolution and aspect ratio. Soft mouse-wheel scrolling works over the whole page (X11 passive wheel grabs plus the JS bridge), hardware rendering lets WebKit use its GPU compositor, software mode disables DMABUF/compositing, and the helper **suspends when hidden**. The panel slides and fades in and out, and does not open at startup when no workspace exists.
 
+### 🐘 PHP server, SQLite and Adminer
+
+**Run → PHP server + Adminer** starts a user-local PHP development server for the workspace and opens the themed Adminer database manager in its own WebView. PHP is optional: if the machine has no `php` or `sqlite3`, Kodemo downloads a self-contained static PHP build (with SQLite) into `~/.cache/kodemo/php` and Adminer into the same cache, so nothing needs root or a package manager. **Import .sql as SQLite** converts a dump into a sibling `.sqlite` database, using the `sqlite3` CLI when available and PHP's SQLite3 extension otherwise. Adminer's palette follows the active theme, including live changes, and Energy Saver stops the server with the rest of Kodemo's background work.
+
 ### 🎨 Themes and design tools
 
 17 built-in themes, custom theme JSON import, custom TTF/OTF font import, full light/dark support, an AMOLED black mode, and an optional Kodemo-drawn title bar with modern, responsive window controls. The color popup is compact and repositions above the caret near the window edge, with a live type preview, editable HEX field, hue scrolling and preset swatches. **CSS Design Tools** (`Ctrl+Shift+D`) previews and inserts `border-radius`, `box-shadow` and `font-size` declarations with numeric pickers, a shadow preview and copy/insert actions.
@@ -153,6 +157,13 @@ The final screen is centered and responsive; **Open Kodemo** launches the IDE di
 
 Skip a model during setup and Kodemo will offer to download it the first time you enable ghost suggestions; the Instruct model can be added later from **Settings → Local AI**.
 
+Packages install the application as **`Kodemo`** (desktop entry and system executable) and add a lowercase **`kodemo`** command for the terminal, so both of these work:
+
+```sh
+kodemo ~/projects/my-app
+Kodemo --help
+```
+
 ### Other platforms
 
 Prebuilt Windows and macOS binaries are on the roadmap. For now, build from source.
@@ -200,6 +211,8 @@ Run it:
 ```sh
 ./target/release/Kodemo
 ./target/release/Kodemo ~/projects/my-app
+# or, after `ln -s Kodemo kodemo`:
+./target/release/kodemo ~/projects/my-app
 ```
 
 If the GPU driver refuses to create a context, Kodemo relaunches itself with Mesa's software rasterizer. Force it with:
@@ -211,7 +224,7 @@ Kodemo --software
 For a complete option list, including model download commands and the setup wizards:
 
 ```sh
-Kodemo --help
+kodemo --help
 ```
 
 ### 3. Test
@@ -322,10 +335,15 @@ This first GitHub Alpha focuses on the details that make the editor feel finishe
 
 - **Responsive chrome** — the Run/Executar button measures its label, CPU/RAM and Energy Saver indicators only appear at widths that leave room for search, and window controls are drawn as modern rounded hover targets.
 - **AI sidebar** — bubbles wrap inside both side gutters, the composer stacks vertically on narrow sidebars, the send button measures its label, and Enter sends only from the focused composer.
-- **Terminal** — slides and fades with a single eased motion; arbitrary typed commands work with history, and missing interpreters/compilers trigger an apt-install prompt.
+- **Terminal** — the panel slides up from the bottom edge when it opens and slides back down when it closes, with the contents riding the moving edge instead of squeezing and fading. Arbitrary typed commands work with history, and missing interpreters/compilers trigger an apt-install prompt.
 - **Preview panel** — stable width, soft wheel scrolling, direct `file://` preview when no folder is open, and a live viewport resolution/aspect-ratio label.
 - **Editor input** accepts dead keys and composed diacritics (for example `á`, `é`, `ç`) on X11, including empty pre-edit events.
-- **Ghost autocomplete** is drawn as an opaque rounded chip with a border on one line, placed after existing text; Tab inserts the full multi-line suggestion. Repeated/echoed lines are filtered, temperature is raised for more varied next-line suggestions, and the default model is **Coder Base** rather than Instruct.
+- **Ghost autocomplete** is drawn as an opaque rounded chip with a border on one line, placed after existing text; Tab inserts the full multi-line suggestion. Suggestions are sampled a little hotter (with presence/frequency penalties) and any line already present in the document is dropped, so completions add new code instead of echoing the file. The default model is **Coder Base** rather than Instruct.
+- **Memory with AI on** — the local model is released after four quiet minutes and restarted on the next keystroke; the server also runs an 8-bit KV cache so the context costs about half the RAM.
+- **Model installs** try every mirror (Hugging Face, hf-mirror, ModelScope), validate the GGUF magic bytes before installing, and the CLI download commands use the same fallbacks.
+- **Sidebars** — creating a folder switches to the explorer, the AI assistant keeps its own wider width, and the Send button wraps under the composer instead of overflowing at narrow widths.
+- **Tabs** — the active underline and scroll handles use the current palette, and one mouse-wheel notch moves exactly one tab with a short cooldown, so the strip no longer flashes through documents.
+- **Title bar search** grows to fill all free space and only shrinks when the CPU/RAM readout needs the room.
 - **Model downloads** use bartowski's Qwen 2.5 Coder 0.5B GGUF mirrors for Q4_0/Q4_K_M (the official Qwen base GGUF repo is private/401), and the Download button appears whenever the code model is absent, even if an Instruct model exists.
 - **Bootstrap 5 and Tailwind CSS snippets** cover the component libraries and display readable trigger labels in the popup.
 - **CSS Design Tools** add border-radius, box-shadow and font-size pickers with a live preview.
@@ -338,7 +356,7 @@ This first GitHub Alpha focuses on the details that make the editor feel finishe
 
 ## License
 
-Kodemo is **free software** licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [`LICENSE`](LICENSE).
+Kodemo is **free software** licensed under the **GNU General Public License, version 3 only** (`GPL-3.0-only`). See [`LICENSE`](LICENSE), which opens with Kodemo's copyright notice and a summary of bundled asset licenses before the full GPL text.
 
 You may use, study, share and modify Kodemo under the GPL. **Proprietary use, proprietary redistribution and closed-source derivative works are not permitted.** If you distribute a modified Kodemo, you must provide its complete corresponding source under the same license.
 
