@@ -8,7 +8,7 @@ use crate::fs_util;
 use crate::i18n::{t, theme_name};
 use crate::icons::{self, Icon};
 use crate::native_picker::{NativePickMode, NativePicker};
-use crate::php_server::{PhpServer, PhpStatus};
+use crate::php_server::{PhpServer, PhpStage, PhpStatus};
 use crate::preview::{self, HoverPreview};
 use crate::preview_server::PreviewServer;
 use crate::run::{self, RunAction};
@@ -333,8 +333,21 @@ struct CodeProblem {
 }
 
 struct MissingTool {
-    tool: String,
-    package: String,
+    /// (executable, apt package) pairs needed before the task can start.
+    tools: Vec<(String, String)>,
+}
+
+impl MissingTool {
+    /// Unique apt packages, so aliases like `cc`/`gcc` install only once.
+    fn packages(&self) -> String {
+        let mut packages: Vec<&str> = Vec::new();
+        for (_, package) in &self.tools {
+            if !packages.contains(&package.as_str()) {
+                packages.push(package);
+            }
+        }
+        packages.join(" ")
+    }
 }
 
 struct ColorPickState {
@@ -433,12 +446,18 @@ pub struct KodemoApp {
     php: PhpServer,
     php_webview: PreviewWebView,
     show_php_admin: bool,
+    /// Workspace-relative page served by the built-in PHP server, with a
+    /// leading slash. `None` shows Adminer instead.
+    php_page: Option<String>,
     pending_php_rect: Option<egui::Rect>,
     preview_server: Option<PreviewServer>,
     preview_error: Option<String>,
     preview_width: f32,
     preview_resizing: bool,
     preview_drag_offset: f32,
+    php_width: f32,
+    php_resizing: bool,
+    php_drag_offset: f32,
     preview_url: String,
     preview_url_input: String,
     preview_target_doc: Option<u64>,
@@ -593,12 +612,18 @@ impl KodemoApp {
             php: PhpServer::default(),
             php_webview: PreviewWebView::default(),
             show_php_admin: false,
+            php_page: None,
             pending_php_rect: None,
             preview_server: None,
             preview_error: None,
             preview_width: 520.0,
             preview_resizing: false,
             preview_drag_offset: 8.0,
+            // 0.0 means "not measured yet"; the first frame picks a width from
+            // the window size.
+            php_width: 0.0,
+            php_resizing: false,
+            php_drag_offset: 8.0,
             preview_url: String::new(),
             preview_url_input: String::new(),
             preview_target_doc: None,
@@ -787,7 +812,6 @@ impl KodemoApp {
         self.palette = theme::resolve(&self.settings);
         theme::apply_style(ctx, &self.settings, &self.palette);
         if self.php.is_running() {
-            self.php.apply_theme(&self.palette);
             self.php_webview.reload();
         }
         self.highlight_cache = None;
@@ -2005,6 +2029,15 @@ impl KodemoApp {
             .workspace()
             .or_else(|| active.as_ref().and_then(|p| p.parent().map(Path::to_path_buf)))
             .unwrap_or_else(home_dir);
+        // A PHP file is a web page, not a compiled script: serve the workspace
+        // and open that file in the embedded PHP preview, the way a local
+        // XAMPP/Apache setup would.
+        if let Some(path) = active.as_deref() {
+            if Language::from_path(path) == Language::Php && path.starts_with(&root) {
+                self.run_php_page(path.to_path_buf(), root);
+                return;
+            }
+        }
         match run::plan(&root, active.as_deref()) {
             Some(RunAction::Preview) => {
                 self.show_preview = true;
@@ -2023,6 +2056,11 @@ impl KodemoApp {
                 self.log(format!("Run: live preview in {}", root.display()));
             }
             Some(RunAction::Command(command)) => {
+                let missing = run::missing_for_command(&command);
+                if !missing.is_empty() {
+                    self.missing_tool = Some(MissingTool { tools: missing });
+                    return;
+                }
                 self.show_panel = true;
                 self.panel_tab = PanelTab::Terminal;
                 self.terminal.set_cwd(root.clone());
@@ -2046,6 +2084,57 @@ impl KodemoApp {
         }
     }
 
+    /// Start (or reuse) the built-in PHP server for `root` and point the PHP
+    /// preview at `path`, so running a .php file behaves like a web request
+    /// instead of a CLI script.
+    fn run_php_page(&mut self, path: PathBuf, root: PathBuf) {
+        let page = path
+            .strip_prefix(&root)
+            .ok()
+            .map(encode_path)
+            .filter(|page| !page.is_empty())
+            .unwrap_or_else(|| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(|name| encode_path(Path::new(name)))
+                    .unwrap_or_default()
+            });
+        self.settings.php_server = true;
+        self.show_preview = false;
+        self.preview.stop();
+        self.show_php_admin = true;
+        self.php_page = Some(format!("/{page}"));
+        // Reuse a running server for the same folder; a different folder or a
+        // failed previous start needs a fresh document root.
+        if !self.php.is_running() || self.php.root.as_deref() != Some(root.as_path()) {
+            self.php.start(root, self.settings.php_port);
+        }
+        self.set_status(
+            format!(
+                "{} /{page}",
+                t(self.lang(), "Serving with PHP:", "Servindo com PHP:")
+            ),
+            StatusKind::Info,
+        );
+        self.log(format!("Run: PHP server → {}{page}", self.php.site_url()));
+    }
+
+    /// URL the PHP WebView should show: the requested page while running a PHP
+    /// file, or Adminer when the panel was opened from the menu.
+    fn php_preview_url(&self) -> String {
+        if !self.php.is_running() {
+            return String::new();
+        }
+        match &self.php_page {
+            Some(page) => format!(
+                "{}{}",
+                self.php.site_url(),
+                page.trim_start_matches('/')
+            ),
+            None => self.php.url(),
+        }
+    }
+
     /// Save and syntax-check/build the active language without running it.
     fn compile_project(&mut self) {
         self.save_all();
@@ -2056,6 +2145,11 @@ impl KodemoApp {
             .unwrap_or_else(home_dir);
         match run::compile_plan(&root, active.as_deref()) {
             Some(command) => {
+                let missing = run::missing_for_command(&command);
+                if !missing.is_empty() {
+                    self.missing_tool = Some(MissingTool { tools: missing });
+                    return;
+                }
                 self.show_panel = true;
                 self.panel_tab = PanelTab::Terminal;
                 self.terminal.set_cwd(root.clone());
@@ -2320,6 +2414,7 @@ impl KodemoApp {
             Command::TogglePhpAdminer => {
                 if self.show_php_admin {
                     self.show_php_admin = false;
+                    self.php_page = None;
                     self.php_webview.stop();
                 } else {
                     let Some(root) = self.workspace() else {
@@ -2333,7 +2428,7 @@ impl KodemoApp {
                     self.show_preview = false;
                     self.preview.stop();
                     self.show_php_admin = true;
-                    self.php.apply_theme(&self.palette);
+                    self.php_page = None;
                     self.php.start(root, self.settings.php_port);
                     self.set_status(
                         t(self.lang(), "Starting PHP and Adminer…", "Iniciando PHP e Adminer…"),
@@ -3117,7 +3212,7 @@ impl eframe::App for KodemoApp {
             self.preview.update(frame, None, false, "", pixels_per_point, self.software);
         }
         if self.show_php_admin {
-            let php_url = if self.php.is_running() { self.php.url() } else { String::new() };
+            let php_url = self.php_preview_url();
             let visible = self.show_php_admin
                 && !overlay
                 && self.closing_since.is_none()
@@ -5147,8 +5242,7 @@ impl KodemoApp {
         ui.horizontal(|ui| {
             ui.add_space(pad);
             let mut enabled = self.settings.ai_enabled;
-            if ui
-                .checkbox(&mut enabled, t(lang, "Enable AI", "Ativar IA"))
+            if theme::checkbox(ui, &mut enabled, t(lang, "Enable AI", "Ativar IA"), &palette)
                 .changed()
             {
                 self.settings.ai_enabled = enabled;
@@ -5159,8 +5253,7 @@ impl KodemoApp {
                 self.settings_dirty = true;
             }
             let mut ghost = self.settings.ghost;
-            if ui
-                .checkbox(&mut ghost, t(lang, "Ghost text", "Texto fantasma"))
+            if theme::checkbox(ui, &mut ghost, t(lang, "Ghost text", "Texto fantasma"), &palette)
                 .changed()
             {
                 self.settings.ghost = ghost;
@@ -5245,16 +5338,11 @@ impl KodemoApp {
             .max_height(460.0)
             .frame(Frame::NONE.fill(palette.panel))
             .show(ctx, |ui| {
-                // The panel grows upward from the bottom edge. Draw its body
-                // shifted down by the height it is still missing so the text
-                // rides that edge: up while opening, down while closing. This
-                // replaces the old squeeze-and-fade, which looked like lag.
-                let offset = if animating {
-                    (1.0 - slide_t) * full_height
-                } else {
-                    0.0
-                };
-                let body_rect = ui.max_rect().translate(Vec2::new(0.0, offset));
+                // The panel grows upward from the bottom edge, and the body is
+                // laid out against the panel's *current* height every frame, so
+                // the terminal reflows and keeps its prompt at the bottom while
+                // opening and closing instead of sliding in from off-screen.
+                let body_rect = ui.max_rect();
                 ui.scope_builder(
                     egui::UiBuilder::new()
                         .max_rect(body_rect)
@@ -5797,7 +5885,42 @@ impl KodemoApp {
         self.pending_php_rect = None;
         let palette = self.palette.clone();
         let lang = self.lang();
-        let width = (ctx.screen_rect().width() * 0.52).clamp(320.0, 760.0);
+        let screen = ctx.screen_rect();
+        if self.php_width <= 0.0 {
+            self.php_width = (screen.width() * 0.52).clamp(320.0, 760.0);
+        }
+        // The panel hosts a reparented X11 child, so egui's own panel resizer
+        // is off (it made the child creep wider on pointer motion). This
+        // explicit edge drag owns the interaction, like the live preview: the
+        // grab strip sits just left of the WebView and the pointer is kept in
+        // it while dragging.
+        if !self.overlay_open(ctx) {
+            let edge = screen.right() - self.php_width;
+            let pointer = ctx.input(|i| i.pointer.interact_pos());
+            let over_edge = pointer
+                .map(|p| p.x >= edge - 14.0 && p.x < edge - 1.0 && p.y > 70.0)
+                .unwrap_or(false);
+            if over_edge {
+                ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            }
+            if over_edge && ctx.input(|i| i.pointer.primary_pressed()) {
+                if let Some(p) = pointer {
+                    self.php_drag_offset = (edge - p.x).clamp(2.0, 14.0);
+                }
+                self.php_resizing = true;
+            }
+            if self.php_resizing {
+                if ctx.input(|i| i.pointer.primary_down()) {
+                    if let Some(p) = pointer {
+                        self.php_width = (screen.right() - (p.x + self.php_drag_offset))
+                            .clamp(320.0, 980.0);
+                    }
+                } else {
+                    self.php_resizing = false;
+                }
+            }
+        }
+        let width = self.php_width.clamp(320.0, 980.0);
         let status = self.php.status.clone();
         let mut close = false;
         let mut retry = false;
@@ -5810,6 +5933,9 @@ impl KodemoApp {
                 ui.horizontal(|ui| {
                     ui.add_space(9.0);
                     let (dot, color, label) = match &status {
+                        PhpStatus::Running if self.php_page.is_some() => {
+                            ("●", palette.success, "PHP PREVIEW")
+                        }
                         PhpStatus::Running => ("●", palette.success, "PHP + ADMINER"),
                         PhpStatus::Starting => ("●", palette.warning, "STARTING PHP…"),
                         PhpStatus::Failed(_) => ("●", palette.error, "PHP ERROR"),
@@ -5821,8 +5947,17 @@ impl KodemoApp {
                         if small_icon_button(ui, Icon::Close, &palette, t(lang, "Close Adminer", "Fechar Adminer")).clicked() {
                             close = true;
                         }
-                        if small_icon_button(ui, Icon::External, &palette, t(lang, "Open site", "Abrir site")).clicked() {
-                            fs_util::open_external(&self.php.site_url());
+                        // Opening the URL before PHP answers is exactly how a
+                        // browser ends up on a "connection refused" page.
+                        if self.php.is_running()
+                            && small_icon_button(ui, Icon::External, &palette, t(lang, "Open site", "Abrir site")).clicked()
+                        {
+                            fs_util::open_external(&self.php_preview_url());
+                        }
+                        if self.php_page.is_some()
+                            && small_icon_button(ui, Icon::Globe, &palette, t(lang, "Open Adminer", "Abrir Adminer")).clicked()
+                        {
+                            self.php_page = None;
                         }
                         if status == PhpStatus::Failed("retry".to_owned())
                             || matches!(status, PhpStatus::Failed(_))
@@ -5836,10 +5971,16 @@ impl KodemoApp {
                 ui.add_space(3.0);
                 ui.horizontal(|ui| {
                     ui.add_space(9.0);
+                    let url_text = match &status {
+                        PhpStatus::Running => self.php_preview_url(),
+                        PhpStatus::Starting => t(lang, "Starting…", "Iniciando…").to_owned(),
+                        PhpStatus::Failed(_) => t(lang, "The server is not running", "O servidor não está rodando").to_owned(),
+                        PhpStatus::Off => t(lang, "The PHP server is off", "O servidor PHP está desligado").to_owned(),
+                    };
                     ui.label(
-                        RichText::new(if self.php.is_running() { self.php.url() } else { self.php.site_url() })
+                        RichText::new(url_text)
                             .font(FontId::monospace(9.6))
-                            .color(palette.fg_faint),
+                            .color(palette.fg_muted),
                     );
                 });
                 ui.add_space(4.0);
@@ -5853,9 +5994,28 @@ impl KodemoApp {
                                     .max_rect(rect.shrink(20.0))
                                     .layout(Layout::top_down(Align::Center)),
                             );
-                            child.add_space((rect.height() * 0.35).max(12.0));
+                            child.add_space((rect.height() * 0.3).max(12.0));
                             child.add(egui::Spinner::new().size(22.0));
-                            child.label(RichText::new(t(lang, "Starting PHP and downloading Adminer…", "Iniciando PHP e baixando o Adminer…")).size(11.0).color(palette.fg_muted));
+                            child.add_space(6.0);
+                            let stage = self.php.install_stage();
+                            let fraction = self.php.install_fraction();
+                            let message = match stage {
+                                PhpStage::PhpDownload => t(lang, "Downloading the PHP runtime…", "Baixando o PHP…"),
+                                PhpStage::PhpUnpack => t(lang, "Unpacking the PHP runtime…", "Descompactando o PHP…"),
+                                PhpStage::AdminerDownload => t(lang, "Downloading Adminer…", "Baixando o Adminer…"),
+                                _ => t(lang, "Starting the PHP server…", "Iniciando o servidor PHP…"),
+                            };
+                            child.label(RichText::new(message).size(11.0).color(palette.fg_muted));
+                            if matches!(stage, PhpStage::PhpDownload | PhpStage::AdminerDownload) {
+                                child.add_space(8.0);
+                                child.add(
+                                    egui::ProgressBar::new(fraction)
+                                        .desired_width(250.0)
+                                        .animate(true)
+                                        .fill(palette.accent)
+                                        .text(format!("{:.0}%", fraction * 100.0)),
+                                );
+                            }
                         }
                         PhpStatus::Failed(err) => {
                             let mut child = ui.new_child(
@@ -5881,12 +6041,17 @@ impl KodemoApp {
             });
         if close {
             self.show_php_admin = false;
+            self.php_page = None;
             self.php_webview.stop();
         }
         if retry {
-            if let Some(root) = self.workspace() {
-                self.php.apply_theme(&self.palette);
+            let root = self.php.root.clone().or_else(|| self.workspace());
+            if let Some(root) = root {
                 self.php.start(root, self.settings.php_port);
+                // The retry usually reuses the same port, so the WebView would
+                // otherwise keep the failed URL cached and stay on its error
+                // page after the server answers again.
+                self.php_webview.reload();
             }
         }
     }
@@ -5938,10 +6103,19 @@ impl KodemoApp {
                         Layout::left_to_right(Align::Center),
                         |ui| {
                             let mut active_rect: Option<egui::Rect> = None;
-                            let scroll = ScrollArea::horizontal()
-                                .id_salt("kodemo-editor-tabs")
-                                .auto_shrink([false, true])
-                                .show(ui, |ui| {
+                            let scroll = ui
+                                .scope(|ui| {
+                                    // The strip's own scroll indicator follows the
+                                    // theme accent instead of the neutral gray used
+                                    // by editor scroll bars.
+                                    let widgets = &mut ui.style_mut().visuals.widgets;
+                                    widgets.inactive.bg_fill = theme::alpha(palette.accent, 180);
+                                    widgets.hovered.bg_fill = palette.accent;
+                                    widgets.active.bg_fill = palette.accent;
+                                    ScrollArea::horizontal()
+                                        .id_salt("kodemo-editor-tabs")
+                                        .auto_shrink([false, true])
+                                        .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 1.0;
                                         for (index, doc_id, title, modified, color) in &tabs {
@@ -6049,7 +6223,9 @@ impl KodemoApp {
                                         self.tab_indicator_width = open;
                                     }
                                     ui.add_space(2.0);
-                                });
+                                        })
+                                })
+                                .inner;
                             // Scrolling over the tab strip switches documents
                             // instead of silently scrolling a strip that often
                             // fits entirely on screen.
@@ -7729,77 +7905,19 @@ impl KodemoApp {
             .take(40)
             .map(|line| line.text.to_ascii_lowercase())
             .collect::<Vec<_>>();
-        if !recent.iter().any(|line| {
-            line.contains("command not found")
-                || line.contains("not found")
-                || line.contains("is not installed")
-        }) {
+        let mut tools: Vec<(String, String)> = Vec::new();
+        for line in &recent {
+            if let Some((tool, package)) = run::missing_tool_in_line(line) {
+                if !tools.iter().any(|(name, _)| name == tool) {
+                    tools.push((tool.to_owned(), package.to_owned()));
+                }
+            }
+        }
+        if tools.is_empty() {
             return;
         }
-        const TOOLS: &[(&str, &str)] = &[
-            ("rustc", "rustc"),
-            ("cargo", "cargo"),
-            ("gcc", "gcc"),
-            ("g++", "g++"),
-            ("cc", "gcc"),
-            ("c++", "g++"),
-            ("clang", "clang"),
-            ("node", "nodejs"),
-            ("npm", "npm"),
-            ("npx", "npm"),
-            ("tsx", "node-tsx"),
-            ("tsc", "node-typescript"),
-            ("python", "python3"),
-            ("python3", "python3"),
-            ("javac", "default-jdk"),
-            ("java", "default-jre"),
-            ("go", "golang-go"),
-            ("php", "php-cli"),
-            ("lua", "lua5.4"),
-            ("lua5.4", "lua5.4"),
-            ("luac", "lua5.4"),
-            ("ruby", "ruby"),
-            ("perl", "perl"),
-            ("rscript", "r-base-core"),
-            ("julia", "julia"),
-            ("dart", "dart"),
-            ("swift", "swiftlang"),
-            ("kotlin", "kotlin"),
-            ("kotlinc", "kotlin"),
-            ("scala", "scala"),
-            ("scalac", "scala"),
-            ("dotnet", "dotnet-sdk-8.0"),
-            ("ghc", "ghc"),
-            ("runghc", "runghc"),
-            ("zig", "zig"),
-            ("nim", "nim"),
-            ("pwsh", "powershell"),
-            ("nasm", "nasm"),
-            ("ld", "binutils"),
-            ("elixir", "elixir"),
-            ("groovy", "groovy"),
-            ("solc", "solc"),
-            ("make", "make"),
-            ("cmake", "cmake"),
-            ("git", "git"),
-            ("ffmpeg", "ffmpeg"),
-        ];
-        let missing = recent.iter().find_map(|line| {
-            TOOLS.iter().find(|(tool, _)| {
-                line.contains(&format!("{tool}: not found"))
-                    || line.contains(&format!("{tool}: command not found"))
-                    || line.contains(&format!("command '{tool}' not found"))
-                    || line.contains(&format!("command \"{tool}\" not found"))
-            })
-        });
-        let Some((tool, package)) = missing else {
-            return;
-        };
         crate::sound::play(crate::sound::Sound::Error);
-        self.missing_tool = Some(MissingTool {
-            tool: (*tool).to_owned(),
-            package: (*package).to_owned(),
-        });
+        self.missing_tool = Some(MissingTool { tools });
     }
 
     fn show_missing_tool(&mut self, ctx: &egui::Context) {
@@ -7822,16 +7940,23 @@ impl KodemoApp {
                         .color(palette.fg),
                 );
                 ui.add_space(5.0);
+                let names = missing
+                    .tools
+                    .iter()
+                    .map(|(tool, _)| tool.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let packages = missing.packages();
                 ui.add(
                     egui::Label::new(
                         RichText::new(format!(
                             "{} {}\n{}",
                             t(lang, "This task needs", "Esta tarefa precisa de"),
-                            missing.tool,
+                            names,
                             t(
                                 lang,
-                                "Kodemo can install the matching apt package after you authenticate.",
-                                "O Kodemo pode instalar o pacote apt correspondente após a autenticação."
+                                "Kodemo can install the matching apt packages after you authenticate.",
+                                "O Kodemo pode instalar os pacotes apt correspondentes após a autenticação."
                             )
                         ))
                         .size(11.0)
@@ -7842,12 +7967,9 @@ impl KodemoApp {
                 ui.add_space(3.0);
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!(
-                            "sudo apt install {}",
-                            missing.package
-                        ))
-                        .font(FontId::monospace(10.5))
-                        .color(palette.fg_faint),
+                        RichText::new(format!("sudo apt install {packages}"))
+                            .font(FontId::monospace(10.5))
+                            .color(palette.fg_faint),
                     )
                     .wrap(),
                 );
@@ -7880,7 +8002,7 @@ impl KodemoApp {
                 });
             });
         if install {
-            let command = format!("pkexec apt-get install -y {}", missing.package);
+            let command = format!("pkexec apt-get install -y {}", missing.packages());
             self.show_panel = true;
             self.panel_tab = PanelTab::Terminal;
             self.terminal.run_command(command);
@@ -8484,7 +8606,7 @@ impl KodemoApp {
                             }
                         });
                         settings_row(ui, t(lang, "Kodemo title bar", "Barra de título do Kodemo"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.custom_titlebar, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.custom_titlebar, "", &palette).changed() {
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Decorations(
                                     !self.settings.custom_titlebar,
                                 ));
@@ -8535,31 +8657,31 @@ impl KodemoApp {
                             }
                         });
                         settings_row(ui, t(lang, "Line numbers", "Números de linha"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.line_numbers, "");
+                            theme::checkbox(ui, &mut self.settings.line_numbers, "", &palette);
                         });
                         settings_row(ui, t(lang, "Word wrap", "Quebra de linha"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.word_wrap, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.word_wrap, "", &palette).changed() {
                                 self.highlight_cache = None;
                             }
                         });
                         settings_row(ui, t(lang, "Minimap", "Minimapa"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.minimap, "");
+                            theme::checkbox(ui, &mut self.settings.minimap, "", &palette);
                         });
                         settings_row(ui, t(lang, "Word suggestions", "Sugestões de palavras"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.auto_complete, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.auto_complete, "", &palette).changed() {
                                 self.completion.close();
                             }
                         });
                         settings_row(ui, t(lang, "Hover previews", "Prévias ao passar o mouse"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.hover_previews, "");
+                            theme::checkbox(ui, &mut self.settings.hover_previews, "", &palette);
                         });
                         settings_row(ui, t(lang, "Hover audio", "Áudio ao passar o mouse"), &palette, |ui| {
                             ui.add_enabled_ui(self.settings.hover_previews, |ui| {
-                                ui.checkbox(&mut self.settings.hover_audio, "");
+                                theme::checkbox(ui, &mut self.settings.hover_audio, "", &palette);
                             });
                         });
                         settings_row(ui, t(lang, "Animations", "Animações"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.animations, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.animations, "", &palette).changed() {
                                 restyle = true;
                             }
                         });
@@ -8569,10 +8691,10 @@ impl KodemoApp {
                             ui.add(egui::Slider::new(&mut self.settings.tab_size, 2..=8));
                         });
                         settings_row(ui, t(lang, "Auto save", "Salvar automaticamente"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.auto_save, "");
+                            theme::checkbox(ui, &mut self.settings.auto_save, "", &palette);
                         });
                         settings_row(ui, t(lang, "Ghost suggestions", "Sugestões fantasma"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.ghost, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.ghost, "", &palette).changed() {
                                 self.invalidate_ai();
                             }
                         });
@@ -8616,7 +8738,7 @@ impl KodemoApp {
 
                         settings_section(ui, t(lang, "Local AI", "IA local"), &palette);
                         settings_row(ui, t(lang, "Enabled", "Ativada"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.ai_enabled, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.ai_enabled, "", &palette).changed() {
                                 self.ai.configure(&self.settings);
                                 if self.settings.ai_enabled {
                                     self.offer_model_download();
@@ -8731,7 +8853,7 @@ impl KodemoApp {
                             }
                         });
                         settings_row(ui, t(lang, "Start server automatically", "Iniciar servidor automaticamente"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.ai_auto_start, "");
+                            theme::checkbox(ui, &mut self.settings.ai_auto_start, "", &palette);
                         });
                         settings_row(ui, t(lang, "Max suggestion tokens", "Máximo de tokens da sugestão"), &palette, |ui| {
                             ui.add(egui::Slider::new(&mut self.settings.ai_max_tokens, 8..=128));
@@ -8746,15 +8868,15 @@ impl KodemoApp {
                             );
                         });
                         settings_row(ui, t(lang, "Open on launch", "Abrir ao iniciar"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.preview_auto_start, "");
+                            theme::checkbox(ui, &mut self.settings.preview_auto_start, "", &palette);
                         });
                         settings_row(ui, t(lang, "Live reload", "Recarregamento ao vivo"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.preview_live_reload, "");
+                            theme::checkbox(ui, &mut self.settings.preview_live_reload, "", &palette);
                         });
 
                         settings_section(ui, t(lang, "PHP and SQLite", "PHP e SQLite"), &palette);
                         settings_row(ui, t(lang, "PHP server + Adminer", "Servidor PHP + Adminer"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.php_server, "");
+                            theme::checkbox(ui, &mut self.settings.php_server, "", &palette);
                         });
                         settings_row(ui, t(lang, "PHP port", "Porta do PHP"), &palette, |ui| {
                             ui.add(
@@ -8766,12 +8888,12 @@ impl KodemoApp {
 
                         settings_section(ui, t(lang, "Files and rendering", "Arquivos e renderização"), &palette);
                         settings_row(ui, t(lang, "Show hidden files", "Mostrar arquivos ocultos"), &palette, |ui| {
-                            if ui.checkbox(&mut self.settings.show_hidden, "").changed() {
+                            if theme::checkbox(ui, &mut self.settings.show_hidden, "", &palette).changed() {
                                 self.explorer.set_show_hidden(self.settings.show_hidden);
                             }
                         });
                         settings_row(ui, t(lang, "Force software rendering", "Forçar renderização por software"), &palette, |ui| {
-                            ui.checkbox(&mut self.settings.software_rendering, "");
+                            theme::checkbox(ui, &mut self.settings.software_rendering, "", &palette);
                             ui.label(
                                 RichText::new(t(lang, "Restart required", "Requer reinício"))
                                     .size(9.8)

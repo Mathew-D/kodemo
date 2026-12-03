@@ -8,15 +8,14 @@ export PATH="$HOME/.cargo/bin:$PATH"
 
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
 ARCH="$(uname -m)"
-NAME="kodemo-$VERSION-linux-$ARCH"
+NAME="Kodemo-$VERSION-linux-$ARCH"
 STAGE="$ROOT/target/tar-root/$NAME"
 
 cargo build --release --offline --bins
 rm -rf "$ROOT/target/tar-root"
 install -d "$STAGE/assets"
-install -m 0755 target/release/Kodemo "$STAGE/Kodemo"
-ln -sf Kodemo "$STAGE/kodemo"
-install -m 0755 target/release/Kodemo-WebView "$STAGE/Kodemo-WebView"
+install -m 0755 target/release/kodemo "$STAGE/kodemo"
+install -m 0755 target/release/kodemo-webview "$STAGE/kodemo-webview"
 install -m 0644 README.md LICENSE "$STAGE/"
 install -m 0644 packaging/debian/kodemo.desktop "$STAGE/kodemo.desktop"
 install -m 0644 packaging/icons/kodemo-256.png "$STAGE/kodemo.png"

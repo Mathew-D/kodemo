@@ -28,9 +28,8 @@ rm -rf "$APPDIR"
 install -d "$APPDIR/usr/bin" "$APPDIR/usr/lib/kodemo" \
     "$APPDIR/usr/share/applications" \
     "$APPDIR/usr/share/icons/hicolor/256x256/apps"
-install -m 0755 target/release/Kodemo "$APPDIR/usr/bin/Kodemo"
-ln -sf Kodemo "$APPDIR/usr/bin/kodemo"
-install -m 0755 target/release/Kodemo-WebView "$APPDIR/usr/lib/kodemo/Kodemo-WebView"
+install -m 0755 target/release/kodemo "$APPDIR/usr/bin/kodemo"
+install -m 0755 target/release/kodemo-webview "$APPDIR/usr/lib/kodemo/kodemo-webview"
 LLAMA_DIR="$HOME/.local/share/kodemo/llama"
 if [ ! -x "$LLAMA_DIR/llama-server" ] && [ -x "$ROOT/target/deb-root/usr/lib/kodemo/llama/llama-server" ]; then
     LLAMA_DIR="$ROOT/target/deb-root/usr/lib/kodemo/llama"
@@ -50,11 +49,11 @@ cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
 export PATH="$HERE/usr/bin:$PATH"
-export KODEMO_WEBVIEW_HELPER="$HERE/usr/lib/kodemo/Kodemo-WebView"
+export KODEMO_WEBVIEW_HELPER="$HERE/usr/lib/kodemo/kodemo-webview"
 if [ -x "$HERE/usr/lib/kodemo/llama/llama-server" ]; then
     export KODEMO_LLAMA_SERVER="$HERE/usr/lib/kodemo/llama/llama-server"
 fi
-exec "$HERE/usr/bin/Kodemo" "$@"
+exec "$HERE/usr/bin/kodemo" "$@"
 EOF
 chmod 0755 "$APPDIR/AppRun"
 

@@ -332,13 +332,15 @@ impl SetupApp {
                 "Qwen runs on this machine. No code ever leaves your computer."
             },
             |ui| {
-                ui.checkbox(
+                theme::checkbox(
+                    ui,
                     &mut self.settings.ai_enabled,
                     if pt {
                         "Instalar Qwen 2.5 Coder 0.5B e ativar sugestões"
                     } else {
                         "Install Qwen 2.5 Coder 0.5B and enable suggestions"
                     },
+                    palette,
                 );
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
@@ -358,13 +360,15 @@ impl SetupApp {
                         "Q4_K_M · better",
                     );
                 });
-                ui.checkbox(
+                theme::checkbox(
+                    ui,
                     &mut self.settings.instruct_chat,
                     if pt {
                         "Também instalar o modelo Instruct para o chat"
                     } else {
                         "Also install the Instruct chat model"
                     },
+                    palette,
                 );
                 ui.add_space(8.0);
                 Frame::NONE
@@ -821,7 +825,7 @@ impl eframe::App for DoneApp {
                             if let Some(jump) = &self.jump {
                                 ui.add(
                                     egui::Image::from_texture(jump)
-                                        .fit_to_exact_size(Vec2::splat(180.0)),
+                                        .fit_to_exact_size(Vec2::splat(220.0)),
                                 );
                             }
                             ui.add_space(4.0);

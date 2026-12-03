@@ -13,14 +13,14 @@ use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 #[cfg(target_os = "linux")]
 fn main() {
     if let Err(err) = run() {
-        eprintln!("Kodemo-WebView: {err}");
+        eprintln!("kodemo-webview: {err}");
         std::process::exit(1);
     }
 }
 
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("Kodemo-WebView is only supported on Linux");
+    eprintln!("kodemo-webview is only supported on Linux");
     std::process::exit(1);
 }
 
@@ -28,7 +28,7 @@ fn main() {
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 7 {
-        return Err("usage: Kodemo-WebView PARENT_XID X Y WIDTH HEIGHT URL".to_owned());
+        return Err("usage: kodemo-webview PARENT_XID X Y WIDTH HEIGHT URL".to_owned());
     }
     let parent: c_ulong = args[1]
         .parse()

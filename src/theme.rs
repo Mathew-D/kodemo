@@ -143,11 +143,11 @@ fn kodemo_dark() -> ThemePalette {
         selection: c(0x164e63),
         active_line: Color32::from_rgba_premultiplied(255, 255, 255, 10),
         gutter: c(0x858585),
-        input_bg: c(0x3c3c3c),
-        tab_active: c(0x1e1e1e),
-        tab_inactive: c(0x2d2d2d),
-        tab_fg: c(0xffffff),
-        tab_fg_inactive: c(0x9d9d9d),
+        input_bg: c(0x1f2735),
+        tab_active: c(0x1f2735),
+        tab_inactive: c(0x171d29),
+        tab_fg: c(0xe2e8f0),
+        tab_fg_inactive: c(0x94a3b8),
         scrollbar: Color32::from_rgba_premultiplied(121, 121, 121, 70),
         scrollbar_hover: Color32::from_rgba_premultiplied(150, 150, 150, 130),
         error: c(0xf14c4c),
@@ -194,9 +194,9 @@ fn kodemo_light() -> ThemePalette {
         gutter: c(0x939393),
         input_bg: c(0xffffff),
         tab_active: c(0xffffff),
-        tab_inactive: c(0xeeeeee),
-        tab_fg: c(0x333333),
-        tab_fg_inactive: c(0x8b8b8b),
+        tab_inactive: c(0xe2e7ed),
+        tab_fg: c(0x1e293b),
+        tab_fg_inactive: c(0x526277),
         scrollbar: Color32::from_rgba_premultiplied(100, 100, 100, 50),
         scrollbar_hover: Color32::from_rgba_premultiplied(70, 70, 70, 110),
         error: c(0xcd3131),
@@ -1269,6 +1269,65 @@ mod tests {
     }
 
     #[test]
+    fn kodemo_dark_tabs_follow_the_palette() {
+        let palette = kodemo_dark();
+        assert_eq!(palette.tab_active, palette.panel_alt);
+        assert_eq!(palette.tab_inactive, palette.panel);
+        assert_eq!(palette.tab_fg, palette.fg);
+        assert_eq!(palette.tab_fg_inactive, palette.fg_muted);
+        // The old tab colors were VS Code's untouched #1e1e1e/#2d2d2d grays.
+        assert_ne!(palette.tab_active, c(0x1e1e1e));
+        assert_ne!(palette.tab_inactive, c(0x2d2d2d));
+    }
+
+    #[test]
+    fn checkbox_paints_accent_fill_with_contrast_tick() {
+        fn walk(shape: &egui::Shape, palette: &ThemePalette, filled: &mut bool, tick: &mut bool) {
+            match shape {
+                egui::Shape::Rect(rect) => {
+                    if rect.fill == palette.accent {
+                        *filled = true;
+                    }
+                    if rect.stroke.color == palette.accent_fg {
+                        *tick = true;
+                    }
+                }
+                egui::Shape::LineSegment { stroke, .. } => {
+                    if stroke.color == palette.accent_fg {
+                        *tick = true;
+                    }
+                }
+                egui::Shape::Path(path) => {
+                    if path.stroke.color == egui::epaint::ColorMode::Solid(palette.accent_fg) {
+                        *tick = true;
+                    }
+                }
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, palette, filled, tick);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let palette = kodemo_dark();
+        let ctx = egui::Context::default();
+        let mut checked = true;
+        let output = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                checkbox(ui, &mut checked, "", &palette);
+            });
+        });
+        let (mut filled, mut tick) = (false, false);
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &palette, &mut filled, &mut tick);
+        }
+        assert!(filled, "checked checkbox must use the accent fill");
+        assert!(tick, "the tick must use the accent contrast color");
+    }
+
+    #[test]
     fn parses_gtk_qt_and_kde_colors() {
         assert_eq!(parse_css_color("#32302f"), Some(c(0x32302f)));
         assert_eq!(
@@ -1491,6 +1550,9 @@ pub fn apply_style(ctx: &egui::Context, settings: &Settings, p: &ThemePalette) {
     style.spacing.indent = 14.0;
     style.spacing.interact_size.y = 24.0;
     style.spacing.scroll.bar_width = 10.0;
+    // egui defaults to the text color for scroll handles, which ignored the
+    // palette and made tab indicators look detached from the theme.
+    style.spacing.scroll.foreground_color = false;
     style.spacing.scroll.floating = true;
     style.spacing.scroll.bar_inner_margin = 2.0;
     style.spacing.scroll.bar_outer_margin = 0.0;
@@ -1509,6 +1571,39 @@ pub fn editor_font(size: f32) -> FontId {
 /// Font used for the Kodemo wordmark on the start page and in About.
 pub fn display_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("kodemo-display".into()))
+}
+
+/// Themed checkbox with a solid accent fill and a readable check mark.
+///
+/// egui paints a checked checkbox from `widgets.*.bg_fill`; Kodemo uses that
+/// slot for translucent scroll handles, so the default checkbox inherited a
+/// low-contrast gray. Scoping the widget visuals here keeps scroll bars intact
+/// while giving every checkbox a clear outline and a dark-on-accent tick.
+pub fn checkbox(
+    ui: &mut egui::Ui,
+    checked: &mut bool,
+    label: impl Into<egui::WidgetText>,
+    palette: &ThemePalette,
+) -> egui::Response {
+    ui.scope(|ui| {
+        ui.spacing_mut().icon_width = 15.0;
+        let visuals = &mut ui.style_mut().visuals;
+        // Unchecked boxes sit on the panel with a visible border; checked boxes
+        // use the accent, and the tick uses the accent's contrast color.
+        visuals.extreme_bg_color = palette.panel_alt;
+        visuals.selection.stroke = Stroke::new(1.9_f32, palette.accent_fg);
+        visuals.widgets.inactive.bg_fill = palette.accent;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.2_f32, palette.fg_faint);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.9_f32, palette.accent_fg);
+        visuals.widgets.hovered.bg_fill = palette.accent;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.4_f32, palette.accent);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.9_f32, palette.accent_fg);
+        visuals.widgets.active.bg_fill = palette.accent;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.4_f32, palette.accent);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.9_f32, palette.accent_fg);
+        ui.checkbox(checked, label)
+    })
+    .inner
 }
 
 pub fn alpha(color: Color32, alpha: u8) -> Color32 {

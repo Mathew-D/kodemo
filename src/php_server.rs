@@ -5,14 +5,14 @@
 //! project's public document root is never polluted with tooling files.
 
 use crate::settings::home_dir;
-use crate::theme::ThemePalette;
-use egui::Color32;
 use std::fs;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,23 @@ pub enum PhpStatus {
     Failed(String),
 }
 
+/// What a starting server is doing right now, so the panel can show a real
+/// progress bar instead of an indeterminate spinner during large downloads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhpStage {
+    Idle,
+    PhpDownload,
+    PhpUnpack,
+    AdminerDownload,
+    Starting,
+}
+
+const STAGE_IDLE: u8 = 0;
+const STAGE_PHP_DOWNLOAD: u8 = 1;
+const STAGE_PHP_UNPACK: u8 = 2;
+const STAGE_ADMINER_DOWNLOAD: u8 = 3;
+const STAGE_STARTING: u8 = 4;
+
 pub struct PhpServer {
     child: Option<Child>,
     rx: Option<Receiver<Result<(Child, u16), String>>>,
@@ -31,6 +48,8 @@ pub struct PhpServer {
     pub port: u16,
     pub root: Option<PathBuf>,
     pub adminer_path: PathBuf,
+    stage: Arc<AtomicU8>,
+    progress: Arc<AtomicU32>,
 }
 
 impl Default for PhpServer {
@@ -42,6 +61,8 @@ impl Default for PhpServer {
             port: 8099,
             root: None,
             adminer_path: cache_dir().join("adminer.php"),
+            stage: Arc::new(AtomicU8::new(STAGE_IDLE)),
+            progress: Arc::new(AtomicU32::new(0)),
         }
     }
 }
@@ -51,6 +72,21 @@ impl PhpServer {
         matches!(self.status, PhpStatus::Running)
     }
 
+    pub fn install_stage(&self) -> PhpStage {
+        match self.stage.load(Ordering::Relaxed) {
+            STAGE_PHP_DOWNLOAD => PhpStage::PhpDownload,
+            STAGE_PHP_UNPACK => PhpStage::PhpUnpack,
+            STAGE_ADMINER_DOWNLOAD => PhpStage::AdminerDownload,
+            STAGE_STARTING => PhpStage::Starting,
+            _ => PhpStage::Idle,
+        }
+    }
+
+    /// Progress of the current download stage, from 0.0 to 1.0.
+    pub fn install_fraction(&self) -> f32 {
+        self.progress.load(Ordering::Relaxed) as f32 / 1000.0
+    }
+
     pub fn url(&self) -> String {
         format!("http://127.0.0.1:{}/__kodemo_adminer", self.port)
     }
@@ -58,36 +94,9 @@ impl PhpServer {
     pub fn site_url(&self) -> String {
         format!("http://127.0.0.1:{}/", self.port)
     }
+}
 
-    /// Paint Adminer with the current Kodemo palette. Adminer loads an
-    /// `adminer.css` beside its entry point; our router serves that file.
-    pub fn apply_theme(&self, palette: &ThemePalette) {
-        let css = format!(
-            ":root{{color-scheme:{scheme}}}\n\
-             body,#content,#menu,#breadcrumb,#lang,#footer{{background:{bg} !important;color:{fg} !important;}}\n\
-             #menu,#breadcrumb,#lang{{border-color:{border} !important;}}\n\
-             a,a:visited{{color:{accent} !important;}}\n\
-             input,select,textarea,button{{background:{panel} !important;color:{fg} !important;border:1px solid {border} !important;border-radius:6px !important;}}\n\
-             input:focus,select:focus,textarea:focus{{outline:2px solid {accent} !important;outline-offset:1px;}}\n\
-             table,td,th{{border-color:{border} !important;}}\n\
-             th{{background:{panel_alt} !important;color:{fg} !important;}}\n\
-             tr:nth-child(even) td{{background:{panel_alt} !important;}}\n\
-             .error,.error a{{color:{error} !important;}}\n\
-             #menu a.active{{background:{accent} !important;color:{accent_fg} !important;}}\n",
-            scheme = if palette.dark { "dark" } else { "light" },
-            bg = css_color(palette.editor),
-            fg = css_color(palette.fg),
-            border = css_color(palette.border),
-            accent = css_color(palette.accent),
-            accent_fg = css_color(palette.accent_fg),
-            panel = css_color(palette.panel),
-            panel_alt = css_color(palette.panel_alt),
-            error = css_color(palette.error),
-        );
-        let _ = fs::create_dir_all(cache_dir());
-        let _ = fs::write(cache_dir().join("adminer.css"), css);
-    }
-
+impl PhpServer {
     pub fn start(&mut self, root: PathBuf, port: u16) {
         if matches!(self.status, PhpStatus::Starting) {
             return;
@@ -96,18 +105,39 @@ impl PhpServer {
         self.root = Some(root.clone());
         self.port = port;
         self.status = PhpStatus::Starting;
+        self.stage.store(STAGE_STARTING, Ordering::Relaxed);
+        self.progress.store(0, Ordering::Relaxed);
         let adminer = self.adminer_path.clone();
+        let stage = Arc::clone(&self.stage);
+        let progress = Arc::clone(&self.progress);
         let (tx, rx) = channel();
         self.rx = Some(rx);
         let _ = thread::Builder::new()
             .name("kodemo-php-server".to_owned())
             .spawn(move || {
-                let result = spawn_server(&root, port, &adminer);
+                let result = spawn_server(&root, port, &adminer, &stage, &progress);
                 let _ = tx.send(result);
             });
     }
 
     pub fn poll(&mut self) -> bool {
+        // A server that dies after startup would otherwise keep its URL in the
+        // WebView and surface WebKit's "connection refused" page.
+        if matches!(self.status, PhpStatus::Running) {
+            let exited = self
+                .child
+                .as_mut()
+                .and_then(|child| child.try_wait().ok())
+                .flatten();
+            if let Some(code) = exited {
+                self.child = None;
+                self.status = PhpStatus::Failed(format!(
+                    "The PHP server stopped unexpectedly ({code}). See {}",
+                    cache_dir().join("php-server.log").display()
+                ));
+                return true;
+            }
+        }
         let Some(rx) = &self.rx else {
             return false;
         };
@@ -120,6 +150,8 @@ impl PhpServer {
                 self.child = Some(child);
                 self.port = port;
                 self.status = PhpStatus::Running;
+                self.stage.store(STAGE_IDLE, Ordering::Relaxed);
+                self.progress.store(0, Ordering::Relaxed);
             }
             Err(err) => self.status = PhpStatus::Failed(err),
         }
@@ -132,6 +164,8 @@ impl PhpServer {
             let _ = child.wait();
         }
         self.rx = None;
+        self.stage.store(STAGE_IDLE, Ordering::Relaxed);
+        self.progress.store(0, Ordering::Relaxed);
         if !matches!(self.status, PhpStatus::Failed(_)) {
             self.status = PhpStatus::Off;
         }
@@ -144,17 +178,28 @@ impl Drop for PhpServer {
     }
 }
 
-fn spawn_server(root: &Path, preferred_port: u16, adminer: &Path) -> Result<(Child, u16), String> {
+fn spawn_server(
+    root: &Path,
+    preferred_port: u16,
+    adminer: &Path,
+    stage: &AtomicU8,
+    progress: &AtomicU32,
+) -> Result<(Child, u16), String> {
     if !root.is_dir() {
         return Err("Open a workspace before starting the PHP server.".to_owned());
     }
-    let php = ensure_php()?;
-    ensure_adminer(adminer)?;
+    let php = ensure_php(stage, progress)?;
+    ensure_adminer(adminer, stage, progress)?;
+    stage.store(STAGE_STARTING, Ordering::Relaxed);
+    progress.store(0, Ordering::Relaxed);
     let router = cache_dir().join("php-router.php");
-    let adminer_css = cache_dir().join("adminer.css");
-    // Adminer only auto-loads an `adminer.css` from its working directory, so
-    // it is included with a scoped chdir. Its resulting link is relative to the
-    // entry point and is served by the `/adminer.css` branch below.
+    // Adminer loads its own `adminer.css` from the directory it is entered
+    // from, not from the router. Since the router chdir's into the cache, a
+    // stale copy left there by older Kodemo versions would override Adminer's
+    // own (readable) stylesheet, so it is removed.
+    let _ = fs::remove_file(cache_dir().join("adminer.css"));
+    // Adminer is included with a scoped chdir so its relative assets resolve
+    // beside its entry point.
     let router_source = format!(
         "<?php\n$uri = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);\n\
          if ($uri === '/__kodemo_adminer' || $uri === '/__kodemo_adminer/') {{\n\
@@ -164,9 +209,8 @@ fn spawn_server(root: &Path, preferred_port: u16, adminer: &Path) -> Result<(Chi
          chdir($cwd);\n\
          return true;\n\
          }}\n\
-         if ($uri === '/adminer.css') {{ header('Content-Type: text/css'); readfile({:?}); return true; }}\n\
          return false;\n",
-        adminer, adminer, adminer_css
+        adminer, adminer
     );
     fs::create_dir_all(cache_dir()).map_err(|e| format!("PHP cache: {e}"))?;
     fs::write(&router, router_source).map_err(|e| format!("PHP router: {e}"))?;
@@ -186,6 +230,10 @@ fn spawn_server(root: &Path, preferred_port: u16, adminer: &Path) -> Result<(Chi
         let log_err = log.try_clone().map_err(|e| format!("PHP log: {e}"))?;
         let session_arg = format!("session.save_path={}", sessions.display());
         let child = Command::new(&php)
+            // The built-in server is single-threaded by default; WebKit opens
+            // several connections for one page, which could stall Adminer long
+            // enough to look like a refused connection.
+            .env("PHP_CLI_SERVER_WORKERS", "4")
             .args([
                 "-d",
                 "display_errors=1",
@@ -205,10 +253,14 @@ fn spawn_server(root: &Path, preferred_port: u16, adminer: &Path) -> Result<(Chi
             .spawn();
         match child {
             Ok(mut child) => {
-                // PHP prints "Development Server started" almost immediately.
+                // A socket in LISTEN state is not enough: wait until PHP answers
+                // an HTTP request, otherwise the WebView can be pointed at a
+                // server that is still booting (WebKit's connection refused).
                 let start = Instant::now();
-                while start.elapsed() < Duration::from_secs(4) {
-                    if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+                while start.elapsed() < Duration::from_secs(8) {
+                    // Probe the exact page the WebView will load, not user
+                    // code from the document root.
+                    if http_status(port, "/__kodemo_adminer").is_some() {
                         return Ok((child, port));
                     }
                     if let Ok(Some(status)) = child.try_wait() {
@@ -221,7 +273,7 @@ fn spawn_server(root: &Path, preferred_port: u16, adminer: &Path) -> Result<(Chi
                 }
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("PHP did not start within 4 seconds.".to_owned());
+                return Err("PHP did not answer within 8 seconds.".to_owned());
             }
             Err(err) => return Err(format!("Could not start PHP: {err}")),
         }
@@ -229,40 +281,94 @@ fn spawn_server(root: &Path, preferred_port: u16, adminer: &Path) -> Result<(Chi
     Err(format!("Could not find a free PHP port: {last_error}"))
 }
 
-fn css_color(color: Color32) -> String {
-    format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b())
-}
-
-fn ensure_adminer(path: &Path) -> Result<(), String> {
-    if fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 200_000 {
+fn ensure_adminer(path: &Path, stage: &AtomicU8, progress: &AtomicU32) -> Result<(), String> {
+    if adminer_is_valid(path) {
         return Ok(());
     }
     fs::create_dir_all(cache_dir()).map_err(|e| format!("Adminer cache: {e}"))?;
     let partial = path.with_extension("php.part");
-    let urls = [
-        "https://www.adminer.org/latest.php",
-        "https://github.com/vrana/adminer/releases/latest/download/adminer-4.17.1.php",
-    ];
     let mut last = String::new();
-    for url in urls {
-        let status = Command::new("curl")
-            .args(["-fL", "--retry", "2", "--connect-timeout", "15", "-o"])
-            .arg(&partial)
-            .arg(url)
-            .status();
-        match status {
-            Ok(status) if status.success() => {
-                if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) > 200_000 {
-                    fs::rename(&partial, path).map_err(|e| format!("Adminer install: {e}"))?;
-                    return Ok(());
-                }
+    for url in adminer_urls() {
+        stage.store(STAGE_ADMINER_DOWNLOAD, Ordering::Relaxed);
+        progress.store(0, Ordering::Relaxed);
+        match download_to_file(&url, &partial, progress) {
+            Ok(_) if adminer_is_valid(&partial) => {
+                fs::rename(&partial, path).map_err(|e| format!("Adminer install: {e}"))?;
+                return Ok(());
             }
-            Ok(status) => last = format!("Adminer download failed ({status})."),
-            Err(err) => last = format!("curl is required to download Adminer: {err}"),
+            Ok(_) => last = "The Adminer download was incomplete.".to_owned(),
+            Err(err) => last = err,
         }
         let _ = fs::remove_file(&partial);
     }
-    Err(last)
+    Err(if last.is_empty() {
+        "Could not download Adminer.".to_owned()
+    } else {
+        last
+    })
+}
+
+fn adminer_is_valid(path: &Path) -> bool {
+    if fs::metadata(path).map(|m| m.len()).unwrap_or(0) <= 200_000 {
+        return false;
+    }
+    let mut head = [0u8; 5];
+    fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok()
+        && &head == b"<?php"
+}
+
+/// Mirror list for Adminer: the official redirector, its English build, and
+/// the asset attached to the latest GitHub release (resolved through the API so
+/// the pinned filename keeps working as versions change).
+fn adminer_urls() -> Vec<String> {
+    let mut urls = vec![
+        "https://www.adminer.org/latest.php".to_owned(),
+        "https://www.adminer.org/latest-en.php".to_owned(),
+    ];
+    if let Some(url) = github_adminer_url() {
+        if !urls.contains(&url) {
+            urls.push(url);
+        }
+    }
+    urls
+}
+
+fn github_adminer_url() -> Option<String> {
+    let output = Command::new("curl")
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "12",
+            "--max-time",
+            "25",
+            "https://api.github.com/repos/vrana/adminer/releases/latest",
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let release: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    if let Some(assets) = release.get("assets").and_then(|assets| assets.as_array()) {
+        for asset in assets {
+            let name = asset
+                .get("name")
+                .and_then(|name| name.as_str())
+                .unwrap_or_default();
+            if name.starts_with("adminer-") && name.ends_with(".php") && !name.contains("-en") {
+                if let Some(url) = asset.get("browser_download_url").and_then(|url| url.as_str()) {
+                    return Some(url.to_owned());
+                }
+            }
+        }
+    }
+    let tag = release.get("tag_name")?.as_str()?;
+    let version = tag.trim_start_matches('v');
+    Some(format!(
+        "https://github.com/vrana/adminer/releases/download/{tag}/adminer-{version}.php"
+    ))
 }
 
 fn find_program(name: &str) -> Option<PathBuf> {
@@ -280,7 +386,7 @@ fn bundled_php() -> PathBuf {
 /// A system PHP when present, otherwise Kodemo's own static build. When neither
 /// exists the runtime is downloaded once into the cache, so enabling the PHP
 /// server never requires root or a manual package install.
-fn ensure_php() -> Result<PathBuf, String> {
+fn ensure_php(stage: &AtomicU8, progress: &AtomicU32) -> Result<PathBuf, String> {
     if let Some(php) = find_program("php") {
         return Ok(php);
     }
@@ -288,7 +394,7 @@ fn ensure_php() -> Result<PathBuf, String> {
     if php_runs(&bundled) {
         return Ok(bundled);
     }
-    install_php_runtime()?;
+    install_php_runtime(stage, progress)?;
     if php_runs(&bundled) {
         Ok(bundled)
     } else {
@@ -310,34 +416,21 @@ fn php_runs(binary: &Path) -> bool {
 
 /// Download static-php-cli's self-contained PHP build (it bundles SQLite) and
 /// unpack it next to Adminer in Kodemo's cache.
-fn install_php_runtime() -> Result<(), String> {
+fn install_php_runtime(stage: &AtomicU8, progress: &AtomicU32) -> Result<(), String> {
     let dir = cache_dir().join("php");
     fs::create_dir_all(&dir).map_err(|e| format!("PHP runtime folder: {e}"))?;
     let archive = dir.join("php.tar.gz");
     let partial = dir.join("php.tar.gz.part");
     let mut last_error = String::new();
     for url in php_download_urls() {
-        let status = Command::new("curl")
-            .args([
-                "-fL",
-                "--retry",
-                "2",
-                "--connect-timeout",
-                "20",
-                "-o",
-            ])
-            .arg(&partial)
-            .arg(&url)
-            .status();
-        match status {
-            Ok(status) if status.success() => {
-                if fs::metadata(&partial).map(|m| m.len()).unwrap_or(0) < 15_000_000 {
-                    let _ = fs::remove_file(&partial);
-                    last_error = "The PHP runtime download was incomplete.".to_owned();
-                    continue;
-                }
+        stage.store(STAGE_PHP_DOWNLOAD, Ordering::Relaxed);
+        progress.store(0, Ordering::Relaxed);
+        match download_to_file(&url, &partial, progress) {
+            Ok(len) if len >= 15_000_000 => {
                 fs::rename(&partial, &archive)
                     .map_err(|e| format!("PHP runtime download: {e}"))?;
+                stage.store(STAGE_PHP_UNPACK, Ordering::Relaxed);
+                progress.store(1000, Ordering::Relaxed);
                 let unpacked = Command::new("tar")
                     .args(["-xzf"])
                     .arg(&archive)
@@ -375,13 +468,13 @@ fn install_php_runtime() -> Result<(), String> {
                 }
                 last_error = "The downloaded PHP runtime did not start.".to_owned();
             }
-            Ok(status) => {
+            Ok(_) => {
                 let _ = fs::remove_file(&partial);
-                last_error = format!("PHP runtime download failed ({status}).");
+                last_error = "The PHP runtime download was incomplete.".to_owned();
             }
             Err(err) => {
                 let _ = fs::remove_file(&partial);
-                last_error = format!("curl is required to download PHP: {err}");
+                last_error = err;
             }
         }
     }
@@ -471,7 +564,9 @@ pub fn import_sql(path: &Path) -> Result<PathBuf, String> {
     {
         (sqlite, vec!["-bail".into()])
     } else {
-        let php = ensure_php()?;
+        let stage = AtomicU8::new(STAGE_IDLE);
+        let progress = AtomicU32::new(0);
+        let php = ensure_php(&stage, &progress)?;
         (
             php,
             vec![
@@ -507,18 +602,85 @@ pub fn import_sql(path: &Path) -> Result<PathBuf, String> {
     Ok(output)
 }
 
-#[allow(dead_code)]
-fn health(port: u16) -> bool {
-    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else {
-        return false;
-    };
+/// One HTTP round-trip against the local PHP server. Returns the status code
+/// when the server answered, which is stronger evidence than a listening port.
+fn http_status(port: u16, path: &str) -> Option<u16> {
+    let address = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&address, Duration::from_millis(500)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(900)));
     let request = format!(
-        "GET /__kodemo_adminer HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
     );
-    if stream.write_all(request.as_bytes()).is_err() {
-        return false;
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = [0u8; 32];
+    let read = stream.read(&mut response).ok()?;
+    let text = std::str::from_utf8(&response[..read]).ok()?;
+    let mut parts = text.split_whitespace();
+    if !parts.next()?.starts_with("HTTP/") {
+        return None;
     }
-    let mut response = [0u8; 64];
-    stream.read(&mut response).is_ok()
-        && (response.starts_with(b"HTTP/1.1 200") || response.starts_with(b"HTTP/1.0 200"))
+    parts.next()?.parse().ok()
+}
+
+/// Download `url` into `dest` with curl, reporting byte progress (0..=1000)
+/// while it runs. The caller owns the destination and removes partial files.
+fn download_to_file(url: &str, dest: &Path, progress: &AtomicU32) -> Result<u64, String> {
+    let total = remote_size(url);
+    let _ = fs::remove_file(dest);
+    let mut child = Command::new("curl")
+        .args(["-fL", "--retry", "2", "--connect-timeout", "20", "-o"])
+        .arg(dest)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("curl is required to download {url}: {e}"))?;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    let _ = fs::remove_file(dest);
+                    return Err(format!("Download failed ({status})."));
+                }
+                break;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                let _ = fs::remove_file(dest);
+                return Err(format!("Download failed: {err}"));
+            }
+        }
+        if let Some(total) = total.filter(|total| *total > 0) {
+            let written = fs::metadata(dest).map(|meta| meta.len()).unwrap_or(0);
+            let permille = (written.min(total) as f64 / total as f64 * 1000.0).round() as u32;
+            progress.store(permille.min(1000), Ordering::Relaxed);
+        }
+        thread::sleep(Duration::from_millis(120));
+    }
+    let len = fs::metadata(dest).map(|meta| meta.len()).unwrap_or(0);
+    progress.store(1000, Ordering::Relaxed);
+    Ok(len)
+}
+
+
+/// Best-effort Content-Length lookup so the progress bar is determinate. Servers
+/// that omit it simply leave the bar in its indeterminate state.
+fn remote_size(url: &str) -> Option<u64> {
+    let output = Command::new("curl")
+        .args(["-fsIL", "--connect-timeout", "12", "--max-time", "30", url])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.lines().rev().find_map(|line| {
+        let (key, value) = line.split_once(':')?;
+        if key.trim().eq_ignore_ascii_case("content-length") {
+            value.trim().parse().ok()
+        } else {
+            None
+        }
+    })
 }

@@ -341,7 +341,7 @@ impl PreviewWebView {
     ) -> Result<(), String> {
         let helper = locate_helper().ok_or_else(|| {
             format!(
-                "Could not find the Kodemo-WebView helper. Build both binaries with `cargo build --bins` (looked next to {}).",
+                "Could not find the kodemo-webview helper. Build both binaries with `cargo build --bins` (looked next to {}).",
                 std::env::current_exe()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|_| "Kodemo".into())
@@ -513,18 +513,18 @@ fn locate_helper() -> Option<PathBuf> {
         }
     }
     let exe = std::env::current_exe().ok()?;
-    let sibling = exe.with_file_name("Kodemo-WebView");
+    let sibling = exe.with_file_name("kodemo-webview");
     if sibling.is_file() {
         return Some(sibling);
     }
     let mut candidates = vec![
-        exe.parent()?.join("../libexec/kodemo/Kodemo-WebView"),
-        exe.parent()?.join("Kodemo-WebView"),
-        PathBuf::from("/usr/lib/kodemo/Kodemo-WebView"),
+        exe.parent()?.join("../libexec/kodemo/kodemo-webview"),
+        exe.parent()?.join("kodemo-webview"),
+        PathBuf::from("/usr/lib/kodemo/kodemo-webview"),
     ];
     if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("target/debug/Kodemo-WebView"));
-        candidates.push(cwd.join("target/release/Kodemo-WebView"));
+        candidates.push(cwd.join("target/debug/kodemo-webview"));
+        candidates.push(cwd.join("target/release/kodemo-webview"));
     }
     candidates.into_iter().find(|path| path.is_file())
 }

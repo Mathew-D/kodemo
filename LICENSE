@@ -1,6 +1,15 @@
 Kodemo — a native Rust IDE for modest machines
 Copyright (C) 2026 Kodemo contributors
 
+Kodemo contributors
+-------------------
+
+Kodemo is maintained by miguel04685 <pecanhamiguel@gmail.com> at
+https://github.com/miguel04685/kodemo, with contributions from everyone listed
+in the project's git history and on its GitHub contributors page. By
+contributing to Kodemo you agree that your contribution is licensed under the
+same terms as the rest of the project (GPL-3.0-only).
+
 Kodemo is free software: you can redistribute it and/or modify it under the
 terms of the GNU General Public License as published by the Free Software
 Foundation, version 3 of the License only. Proprietary redistribution and

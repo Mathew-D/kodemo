@@ -51,7 +51,7 @@ if [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
     [ "$WEBKIT" = "false" ] && WEBKIT_FLAG="off"
     INSTRUCT_FLAG="off"
     [ "$INSTRUCT" = "true" ] && INSTRUCT_FLAG="on"
-    as_user /usr/bin/Kodemo --apply-setup \
+    as_user /usr/bin/kodemo --apply-setup \
         --theme "$THEME" --render "$RENDER" --ai "$AI_FLAG" --webkit "$WEBKIT_FLAG" \
         --quant "$MODEL" --font "$FONT" --instruct "$INSTRUCT_FLAG" \
         || echo "Kodemo: could not write the initial settings; defaults will be used."
@@ -66,7 +66,7 @@ if [ "$AI" = "true" ] && [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
     MODEL_DIR="$TARGET_HOME/.local/share/kodemo/models"
     if ! find "$MODEL_DIR" -maxdepth 1 \( -name "qwen2.5-coder-0.5b-q4_0.gguf" -o -name "qwen2.5-coder-0.5b-q4_k_m.gguf" \) 2>/dev/null | grep -q .; then
         echo "Kodemo: downloading the Qwen model ($MODEL). This can take a few minutes..."
-        if ! as_user /usr/bin/Kodemo --download-model "$MODEL"; then
+        if ! as_user /usr/bin/kodemo --download-model "$MODEL"; then
             echo "Kodemo: the model could not be downloaded."
             echo "Kodemo will try again when you enable ghost suggestions."
         fi
@@ -76,7 +76,7 @@ fi
 if [ "$AI" = "true" ] && [ "$INSTRUCT" = "true" ] \
     && [ -n "$TARGET_USER" ] && [ -n "$TARGET_HOME" ]; then
     echo "Kodemo: downloading the optional Instruct chat model ($MODEL)..."
-    as_user /usr/bin/Kodemo --download-instruct "$MODEL" \
+    as_user /usr/bin/kodemo --download-instruct "$MODEL" \
         || echo "Kodemo: the chat model could not be downloaded; add it later in Settings."
 fi
 
@@ -95,7 +95,7 @@ if [ -n "$TARGET_USER" ] && [ "$TARGET_USER" != "root" ] && [ -n "${DISPLAY:-}" 
     # only way to guarantee the same 720x520 centered layout and type scale as
     # `kodemo --setup-done`.
     runuser -u "$TARGET_USER" -- env DISPLAY="$DISPLAY" \
-        /usr/bin/Kodemo --setup-done >/dev/null 2>&1 || true
+        /usr/bin/kodemo --setup-done >/dev/null 2>&1 || true
 fi
 
 db_stop || true

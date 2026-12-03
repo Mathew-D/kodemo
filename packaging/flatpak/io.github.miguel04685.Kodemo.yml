@@ -2,7 +2,7 @@ app-id: io.github.miguel04685.Kodemo
 runtime: org.gnome.Platform
 runtime-version: '50'
 sdk: org.gnome.Sdk
-command: Kodemo
+command: kodemo
 
 finish-args:
   - --share=ipc
@@ -12,15 +12,14 @@ finish-args:
   - --socket=pulseaudio
   - --device=dri
   - --filesystem=home
-  - --env=KODEMO_WEBVIEW_HELPER=/app/lib/kodemo/Kodemo-WebView
+  - --env=KODEMO_WEBVIEW_HELPER=/app/lib/kodemo/kodemo-webview
 
 modules:
   - name: kodemo
     buildsystem: simple
     build-commands:
-      - install -Dm755 Kodemo /app/bin/Kodemo
-      - ln -s /app/bin/Kodemo /app/bin/kodemo
-      - install -Dm755 Kodemo-WebView /app/lib/kodemo/Kodemo-WebView
+      - install -Dm755 kodemo /app/bin/kodemo
+      - install -Dm755 kodemo-webview /app/lib/kodemo/kodemo-webview
       - install -Dm644 io.github.miguel04685.Kodemo.desktop /app/share/applications/io.github.miguel04685.Kodemo.desktop
       - sed -i 's/^Icon=kodemo$/Icon=io.github.miguel04685.Kodemo/' /app/share/applications/io.github.miguel04685.Kodemo.desktop
       - install -Dm644 kodemo.png /app/share/icons/hicolor/256x256/apps/io.github.miguel04685.Kodemo.png
@@ -28,9 +27,9 @@ modules:
       - cp -a llama /app/lib/kodemo/llama
     sources:
       - type: file
-        path: ../../target/release/Kodemo
+        path: ../../target/release/kodemo
       - type: file
-        path: ../../target/release/Kodemo-WebView
+        path: ../../target/release/kodemo-webview
       - type: file
         path: ../debian/kodemo.desktop
         dest-filename: io.github.miguel04685.Kodemo.desktop

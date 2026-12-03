@@ -55,7 +55,7 @@ Embedded WebKitGTK panel for live-previewing HTML, CSS, and JS. Serves your work
 
 ### 🐘 PHP server, SQLite and Adminer
 
-**Run → PHP server + Adminer** starts a user-local PHP development server for the workspace and opens the themed Adminer database manager in its own WebView. PHP is optional: if the machine has no `php` or `sqlite3`, Kodemo downloads a self-contained static PHP build (with SQLite) into `~/.cache/kodemo/php` and Adminer into the same cache, so nothing needs root or a package manager. **Import .sql as SQLite** converts a dump into a sibling `.sqlite` database, using the `sqlite3` CLI when available and PHP's SQLite3 extension otherwise. Adminer's palette follows the active theme, including live changes, and Energy Saver stops the server with the rest of Kodemo's background work.
+**Run → PHP server + Adminer** starts a user-local PHP development server for the workspace and opens the Adminer database manager in its own WebView. Running a `.php` file starts the same server and opens that page in the PHP preview, so requests behave like a normal XAMPP/Apache document root instead of running the file as a CLI script; the globe button switches the same panel back to Adminer. PHP is optional: if the machine has no `php` or `sqlite3`, Kodemo downloads a self-contained static PHP build (with SQLite) into `~/.cache/kodemo/php` and Adminer into the same cache, so nothing needs root or a package manager. Adminer is fetched from several mirrors (adminer.org and the latest GitHub release) with a progress bar, and the server only opens its WebView after it answers a real HTTP request, which avoids spurious “connection refused” pages. **Import .sql as SQLite** converts a dump into a sibling `.sqlite` database, using the `sqlite3` CLI when available and PHP's SQLite3 extension otherwise. Adminer uses its own stylesheet for maximum readability, and Energy Saver stops the server with the rest of Kodemo's background work.
 
 ### 🎨 Themes and design tools
 
@@ -71,7 +71,7 @@ Hover an image, SVG, video or audio file in the explorer, file picker or an edit
 
 ### 🛠️ Terminal and diagnostics
 
-Type any command in the built-in terminal and press Enter — `fastfetch`, `ls`, `git status`, a compiler or a script all behave like a normal shell, with history and a workspace-relative working folder. Commands can also be inserted from the editor's right-click menu (selection or file path included). Compiler and interpreter output is parsed into **Problems**, with the error/warning count in the status bar; click a problem to jump to its file and line. If a run or build fails because an executable is missing (`lua`, `node`, `gcc`, `javac`, `ruby`, `php` and many others), Kodemo offers to install the matching apt package through `pkexec`, with the install streamed in the terminal. Errors and crashes have optional sound cues.
+Type any command in the built-in terminal and press Enter — `fastfetch`, `ls`, `git status`, a compiler or a script all behave like a normal shell, with history and a workspace-relative working folder. Commands can also be inserted from the editor's right-click menu (selection or file path included). Compiler and interpreter output is parsed into **Problems**, with the error/warning count in the status bar; click a problem to jump to its file and line. Before Run or Compile starts, Kodemo checks the command against `PATH`, so a missing executable (`python3`, `lua`, `node`, `gcc`, `javac`, `ruby`, `php` and many others) is reported immediately with every missing program in one dialog; the same detection also catches shell errors in bash, zsh, fish and dash wording. Kodemo offers to install the matching apt packages through `pkexec`, with the install streamed in the terminal. Errors and crashes have optional sound cues.
 
 ### 🎨 Appearance and setup
 
@@ -133,7 +133,7 @@ A 2-core / 1.5 GB machine (tested on a POSITIVO Intel Celeron B800 laptop) runs 
 Download the `.deb` for your architecture (`amd64` or `arm64`) and install it:
 
 ```sh
-sudo apt install ./kodemo_0.1.0_amd64.deb
+sudo apt install ./Kodemo_0.1.0_amd64.deb
 ```
 
 The installer asks, through debconf:
@@ -153,15 +153,15 @@ kodemo --setup --tui  # text wizard
 kodemo --no-setup     # skip the first-run check
 ```
 
-The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The package post-install step now launches that exact `Kodemo --setup-done` window, so the `.deb` completion screen has the same 720 × 520 size, centered Kodemi artwork and type scale instead of a Yad notification with side-by-side content.
+The final screen is centered and responsive; **Open Kodemo** launches the IDE directly. The package post-install step now launches that exact `kodemo --setup-done` window, so the `.deb` completion screen has the same 720 × 520 size, centered Kodemi artwork and type scale instead of a Yad notification with side-by-side content.
 
 Skip a model during setup and Kodemo will offer to download it the first time you enable ghost suggestions; the Instruct model can be added later from **Settings → Local AI**.
 
-Packages install the application as **`Kodemo`** (desktop entry and system executable) and add a lowercase **`kodemo`** command for the terminal, so both of these work:
+Packages install the lowercase **`kodemo`** command (and the `kodemo-webview` helper). The capitalised **Kodemo** name is reserved for the desktop entry and package artifacts (`Kodemo_*.deb`, `Kodemo-*.tar.gz`, `Kodemo-*.AppImage`, `Kodemo-*.flatpak`):
 
 ```sh
 kodemo ~/projects/my-app
-Kodemo --help
+kodemo --help
 ```
 
 ### Other platforms
@@ -203,22 +203,20 @@ The `--offline` flag is supported and recommended for reproducible builds; delet
 
 Binaries land in `target/release/`:
 
-- `Kodemo` — the editor;
-- `Kodemo-WebView` — the WebKit helper (optional at runtime).
+- `kodemo` — the editor;
+- `kodemo-webview` — the WebKit helper (optional at runtime).
 
 Run it:
 
 ```sh
-./target/release/Kodemo
-./target/release/Kodemo ~/projects/my-app
-# or, after `ln -s Kodemo kodemo`:
+./target/release/kodemo
 ./target/release/kodemo ~/projects/my-app
 ```
 
 If the GPU driver refuses to create a context, Kodemo relaunches itself with Mesa's software rasterizer. Force it with:
 
 ```sh
-Kodemo --software
+kodemo --software
 ```
 
 For a complete option list, including model download commands and the setup wizards:
@@ -244,10 +242,10 @@ cargo test --offline
 This builds both binaries, stages the desktop file, icons, the jumping Kodemi image and — when available — the bundled `llama.cpp` runtime, then writes:
 
 ```
-target/kodemo_0.1.0_amd64.deb
+target/Kodemo_0.1.0_amd64.deb
 ```
 
-Cross-building is intentionally refused: the package embeds native shared libraries, so build the ARM64 package on an ARM64 machine (or in an ARM64 container). The same script then produces `kodemo_0.1.0_arm64.deb`.
+Cross-building is intentionally refused: the package embeds native shared libraries, so build the ARM64 package on an ARM64 machine (or in an ARM64 container). The same script then produces `Kodemo_0.1.0_arm64.deb`.
 
 Package contents, installation size and dependency prompts live in `packaging/debian/` (`control.in`, `postinst`, `templates`).
 
@@ -257,7 +255,7 @@ Package contents, installation size and dependency prompts live in `packaging/de
 ./packaging/build-tarball.sh
 ```
 
-Produces `target/kodemo-0.1.0-linux-<arch>.tar.gz` with both binaries, the license, README, desktop file, icon and the locally bundled `llama.cpp` runtime when present.
+Produces `target/Kodemo-0.1.0-linux-<arch>.tar.gz` with both lowercase binaries, the license, README, desktop file, icon and the locally bundled `llama.cpp` runtime when present.
 
 ### AppImage
 
@@ -265,7 +263,7 @@ Produces `target/kodemo-0.1.0-linux-<arch>.tar.gz` with both binaries, the licen
 APPIMAGETOOL=/path/to/appimagetool ./packaging/build-appimage.sh
 ```
 
-Produces `target/Kodemo-0.1.0-<arch>.AppImage`. The `AppRun` launcher puts `Kodemo-WebView` on `KODEMO_WEBVIEW_HELPER` and keeps the helper beside the editor. `appimagetool` is a build-time tool and is not bundled.
+Produces `target/Kodemo-0.1.0-<arch>.AppImage`. The `AppRun` launcher puts `kodemo-webview` on `KODEMO_WEBVIEW_HELPER` and keeps the helper beside the editor. `appimagetool` is a build-time tool and is not bundled.
 
 ### Flatpak
 
@@ -288,8 +286,8 @@ The current Linux AMD64 build produces:
 
 | Artifact | Path |
 | :--- | :--- |
-| Debian package | `target/kodemo_0.1.0_amd64.deb` |
-| Portable tarball | `target/kodemo-0.1.0-linux-x86_64.tar.gz` |
+| Debian package | `target/Kodemo_0.1.0_amd64.deb` |
+| Portable tarball | `target/Kodemo-0.1.0-linux-x86_64.tar.gz` |
 | AppImage | `target/Kodemo-0.1.0-x86_64.AppImage` |
 | Flatpak bundle | `target/Kodemo-0.1.0-x86_64.flatpak` |
 
@@ -304,7 +302,7 @@ Useful environment variables:
 | Variable | Effect |
 | :--- | :--- |
 | `KODEMO_CONFIG_DIR` | Use a different settings folder (portable installs, tests) |
-| `KODEMO_WEBVIEW_HELPER` | Point at a specific `Kodemo-WebView` binary |
+| `KODEMO_WEBVIEW_HELPER` | Point at a specific `kodemo-webview` binary |
 | `KODEMO_LLAMA_SERVER` | Point at a specific `llama-server` binary (portable/AppImage builds set this) |
 | `KODEMO_SOFTWARE_CHILD` | Internal flag used by the software-rendering relaunch |
 | `LIBGL_ALWAYS_SOFTWARE=1` | Force Mesa's software renderer |
@@ -349,7 +347,7 @@ This first GitHub Alpha focuses on the details that make the editor feel finishe
 - **CSS Design Tools** add border-radius, box-shadow and font-size pickers with a live preview.
 - **PHP comments** (`//`, `#`, `/* */`) and HTML/CSS comment blocks are excluded from keyword highlighting.
 - **Video hover previews** play the video with ffmpeg instead of freezing on one frame, loop while hovered, and stop the decoder when the pointer leaves.
-- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically. The `.deb` post-install step launches that same `Kodemo --setup-done` window instead of a Yad dialog, so both paths share the 720 × 520 layout and typography.
+- **Setup completion** places “Your setup is done!” exactly in the center of the window, both horizontally and vertically. The `.deb` post-install step launches that same `kodemo --setup-done` window instead of a Yad dialog, so both paths share the 720 × 520 layout and typography.
 - **UI sounds** use preloaded PCM WAV clips with low-latency players (`pw-play`, `paplay`, `aplay`, then `mpv`/`ffplay`), so success and error cues start without the previous MP3 delay.
 
 ---

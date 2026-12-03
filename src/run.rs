@@ -19,6 +19,171 @@ pub enum RunAction {
     Command(String),
 }
 
+/// Executables Kodemo may need, paired with the Debian/Ubuntu package that
+/// provides them. Shared by the run-time preflight check and the parser that
+/// watches terminal errors, so both always offer the same install command.
+pub const TOOLS: &[(&str, &str)] = &[
+    ("rustc", "rustc"),
+    ("cargo", "cargo"),
+    ("gcc", "gcc"),
+    ("g++", "g++"),
+    ("cc", "gcc"),
+    ("c++", "g++"),
+    ("clang", "clang"),
+    ("node", "nodejs"),
+    ("npm", "npm"),
+    ("npx", "npm"),
+    ("tsx", "node-tsx"),
+    ("tsc", "node-typescript"),
+    ("python", "python3"),
+    ("python3", "python3"),
+    ("javac", "default-jdk"),
+    ("java", "default-jre"),
+    ("go", "golang-go"),
+    ("php", "php-cli"),
+    ("lua", "lua5.4"),
+    ("lua5.4", "lua5.4"),
+    ("luac", "lua5.4"),
+    ("ruby", "ruby"),
+    ("perl", "perl"),
+    ("rscript", "r-base-core"),
+    ("julia", "julia"),
+    ("dart", "dart"),
+    ("swift", "swiftlang"),
+    ("kotlin", "kotlin"),
+    ("kotlinc", "kotlin"),
+    ("scala", "scala"),
+    ("scalac", "scala"),
+    ("dotnet", "dotnet-sdk-8.0"),
+    ("ghc", "ghc"),
+    ("runghc", "runghc"),
+    ("zig", "zig"),
+    ("nim", "nim"),
+    ("pwsh", "powershell"),
+    ("nasm", "nasm"),
+    ("ld", "binutils"),
+    ("elixir", "elixir"),
+    ("groovy", "groovy"),
+    ("solc", "solc"),
+    ("make", "make"),
+    ("cmake", "cmake"),
+    ("git", "git"),
+    ("ffmpeg", "ffmpeg"),
+];
+
+/// Programs a shell command needs that are not available on PATH.
+///
+/// `Run` and `Compile` call this before spawning anything, so a missing
+/// interpreter is reported immediately instead of depending on how the user's
+/// shell (bash, zsh, fish, dash) words its `command not found` error.
+pub fn missing_for_command(command: &str) -> Vec<(String, String)> {
+    let mut missing: Vec<(String, String)> = Vec::new();
+    for token in command.split(|ch: char| {
+        ch.is_whitespace() || matches!(ch, '&' | '|' | ';' | '(' | ')' | '<' | '>')
+    }) {
+        let token = token.trim_matches(|ch| ch == '\'' || ch == '"' || ch == '`');
+        if token.is_empty() {
+            continue;
+        }
+        let name = Path::new(token)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(token)
+            .to_ascii_lowercase();
+        let Some(package) = package_for(&name) else {
+            continue;
+        };
+        if missing.iter().any(|(tool, _)| tool == &name) {
+            continue;
+        }
+        let available = if token.contains('/') {
+            is_executable(Path::new(token))
+        } else {
+            on_path(token)
+        };
+        if !available {
+            missing.push((name, package.to_owned()));
+        }
+    }
+    missing
+}
+
+pub fn package_for(tool: &str) -> Option<&'static str> {
+    TOOLS
+        .iter()
+        .find(|(name, _)| *name == tool)
+        .map(|(_, package)| *package)
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| is_executable(&dir.join(program))))
+        .unwrap_or(false)
+}
+
+/// Recognise a missing executable in a shell error line, across the wordings
+/// used by bash, dash, zsh and fish (`python3: command not found`,
+/// `command not found: python3`, `Unknown command: python3`, …).
+pub fn missing_tool_in_line(line: &str) -> Option<(&'static str, &'static str)> {
+    let lower = line.to_ascii_lowercase();
+    // Extract only the program named by the shell's missing-command message.
+    // Scanning every token would turn an interpreter's own "can't open file …
+    // No such file or directory" error into a bogus install prompt.
+    let candidate = program_after(&lower, "command not found:")
+        .or_else(|| program_after(&lower, "unknown command"))
+        .or_else(|| program_before(&lower, ": command not found"))
+        .or_else(|| program_before(&lower, ": not found"))
+        .or_else(|| program_before(&lower, ": no such file or directory"))
+        .or_else(|| program_before(&lower, " is not installed"))
+        .or_else(|| program_before(&lower, " not found"))?;
+    let candidate = candidate.rsplit('/').next().unwrap_or(candidate);
+    TOOLS
+        .iter()
+        .copied()
+        .find(|(tool, _)| tool.eq_ignore_ascii_case(candidate))
+}
+
+/// First whole token after `marker`, ignoring quotes, colons and whitespace.
+fn program_after<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
+    let index = line.find(marker)? + marker.len();
+    split_programs(&line[index..]).next()
+}
+
+/// Last whole token before `marker`.
+fn program_before<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
+    let index = line.rfind(marker)?;
+    split_programs(&line[..index]).last()
+}
+
+fn split_programs(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|ch: char| {
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                ':' | '\'' | '"' | '`' | '(' | ')' | ';' | ',' | '[' | ']'
+            )
+    })
+    .filter(|token| !token.is_empty())
+}
+
 pub fn plan(root: &Path, active: Option<&Path>) -> Option<RunAction> {
     let language = active.map(Language::from_path);
     let active = active.filter(|path| path.starts_with(root));
@@ -395,6 +560,40 @@ mod tests {
         fs::write(&file, "<html></html>").unwrap();
         assert_eq!(compile_plan(&dir, Some(&file)), None);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detects_missing_tools_across_shell_wordings() {
+        assert_eq!(
+            missing_tool_in_line("bash: line 1: python3: command not found"),
+            Some(("python3", "python3"))
+        );
+        assert_eq!(
+            missing_tool_in_line("zsh:1: command not found: python3"),
+            Some(("python3", "python3"))
+        );
+        assert_eq!(
+            missing_tool_in_line("fish: Unknown command: lua"),
+            Some(("lua", "lua5.4"))
+        );
+        assert_eq!(
+            missing_tool_in_line("sh: 1: node: not found"),
+            Some(("node", "nodejs"))
+        );
+        assert_eq!(missing_tool_in_line("build finished successfully"), None);
+        // An interpreter's own file error is not a missing interpreter.
+        assert_eq!(
+            missing_tool_in_line(
+                "python3: can't open file '/tmp/x.py': [Errno 2] No such file or directory"
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn preflight_only_flags_known_programs() {
+        assert!(missing_for_command("ls -la").is_empty());
+        assert!(missing_for_command("kodemo-not-a-tool --flag").is_empty());
     }
 
     #[test]

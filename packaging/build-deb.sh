@@ -4,7 +4,7 @@
 #   packaging/build-deb.sh              # native architecture
 #   packaging/build-deb.sh --arch arm64 # must run on arm64 (or with a cross toolchain)
 #
-# The package is written to target/kodemo_<version>_<arch>.deb.
+# The package is written to target/Kodemo_<version>_<arch>.deb.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -45,10 +45,8 @@ install -d "$STAGE/DEBIAN" \
     "$STAGE/usr/share/kodemo" \
     "$STAGE/usr/share/doc/kodemo"
 
-install -m 0755 target/release/Kodemo "$STAGE/usr/bin/Kodemo"
-# The packaged application stays capitalized; the shell command is lowercase.
-ln -sf Kodemo "$STAGE/usr/bin/kodemo"
-install -m 0755 target/release/Kodemo-WebView "$STAGE/usr/lib/kodemo/Kodemo-WebView"
+install -m 0755 target/release/kodemo "$STAGE/usr/bin/kodemo"
+install -m 0755 target/release/kodemo-webview "$STAGE/usr/lib/kodemo/kodemo-webview"
 install -m 0644 packaging/debian/kodemo.desktop "$STAGE/usr/share/applications/kodemo.desktop"
 install -m 0644 packaging/icons/kodemo-256.png "$STAGE/usr/share/icons/hicolor/256x256/apps/kodemo.png"
 install -m 0644 packaging/icons/kodemo-512.png "$STAGE/usr/share/icons/hicolor/512x512/apps/kodemo.png"
@@ -110,7 +108,7 @@ install -m 0644 packaging/debian/templates "$STAGE/DEBIAN/templates"
 # md5sums are optional but apt is happier with them.
 ( cd "$STAGE" && find usr -type f -print0 | xargs -0 md5sum > DEBIAN/md5sums )
 
-OUT="$ROOT/target/kodemo_${VERSION}_${WANT_ARCH}.deb"
+OUT="$ROOT/target/Kodemo_${VERSION}_${WANT_ARCH}.deb"
 dpkg-deb --build --root-owner-group "$STAGE" "$OUT" >/dev/null
 echo "Built $OUT"
 dpkg-deb --info "$OUT" | sed -n '1,14p'
