@@ -5307,13 +5307,17 @@ impl KodemoApp {
     fn show_bottom_panel(&mut self, ctx: &egui::Context) {
         let palette = self.palette.clone();
         let lang = self.lang();
-        let slide_time = if self.settings.animations { 0.22 } else { 0.0 };
+        let slide_time = if self.settings.animations { 0.26 } else { 0.0 };
         let slide_t = if slide_time > 0.0 {
+            // Smootherstep accelerates and decelerates with continuous
+            // curvature, so the panel has no visible kick at either end. The
+            // previous sin_in_out curve lingered at the start of both the
+            // opening and the closing slide.
             ctx.animate_bool_with_time_and_easing(
                 Id::new("kodemo-bottom-slide"),
                 self.show_panel,
                 slide_time,
-                egui::emath::easing::sin_in_out,
+                |t| t * t * t * (t * (t * 6.0 - 15.0) + 10.0),
             )
         } else if self.show_panel {
             1.0
@@ -5349,9 +5353,10 @@ impl KodemoApp {
                         .layout(Layout::top_down(Align::Min)),
                     |ui| {
                         if animating {
-                            // Fade in quickly; the slide itself carries the
-                            // motion, so a long fade only reads as sluggishness.
-                            ui.set_opacity((slide_t * 1.8).clamp(0.0, 1.0));
+                            // Fade in step with the height curve instead of
+                            // reaching full opacity halfway: an early pop made
+                            // the remaining slide look like a separate motion.
+                            ui.set_opacity(slide_t);
                         }
                         ui.spacing_mut().item_spacing.y = 2.0;
                 ui.horizontal(|ui| {

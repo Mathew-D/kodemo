@@ -10,8 +10,6 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 
-const EXIT_MARKER: &str = "__KODEMO_EXIT__";
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineKind {
     Command,
@@ -118,7 +116,10 @@ impl Terminal {
             kind: LineKind::Command,
             text: command.clone(),
         });
-        let script = format!("{command} 2>&1\nprintf '\\n{EXIT_MARKER}%s\\n' \"$?\"");
+        // The shell's own exit status is the command's: no `$?`/`$status`
+        // probe is appended. That probe was POSIX-only and made fish reject
+        // every command line with exit code 127 before it ran anything.
+        let script = format!("{command} 2>&1");
         let shell = system_shell();
         let mut process = Command::new(&shell);
         process
@@ -140,11 +141,6 @@ impl Terminal {
                         if let Some(stdout) = stdout {
                             let reader = BufReader::new(stdout);
                             for line in reader.lines().map_while(Result::ok) {
-                                if let Some(code) = line.trim().strip_prefix(EXIT_MARKER) {
-                                    let status = code.trim().parse::<i32>().unwrap_or(0);
-                                    let _ = tx.send(TermEvent::Finished(status));
-                                    return;
-                                }
                                 let _ = tx.send(TermEvent::Line(line));
                             }
                         }
@@ -203,7 +199,11 @@ impl Terminal {
 
     pub fn show(&mut self, ui: &mut Ui, palette: &ThemePalette) {
         let input_height = 28.0;
-        let body_height = (ui.available_height() - input_height - 4.0).max(40.0);
+        // During the open/close slide the panel can be shorter than the input
+        // row. A 40 px floor here made the body overflow the panel and pop back
+        // into place; a real zero floor keeps the layout inside the animated
+        // height every frame.
+        let body_height = (ui.available_height() - input_height - 4.0).max(0.0);
         ScrollArea::vertical()
             .id_salt("terminal-scroll")
             .stick_to_bottom(true)
