@@ -2620,6 +2620,12 @@ impl KodemoApp {
             }
             if let Some(command) = self.pending_command.take() {
                 self.execute_command(command, ctx);
+                // Commands toggle panels, dialogs and other layout. Schedule a
+                // frame right away so the change is drawn on the next refresh
+                // instead of waiting for the next idle wake-up (up to a second
+                // later), by which time a short panel animation would already
+                // be over and the panel would appear to pop open.
+                ctx.request_repaint_after(Duration::from_millis(16));
                 did = true;
             }
             if !did {
@@ -3132,7 +3138,7 @@ impl eframe::App for KodemoApp {
             self.show_preview_panel(ctx);
         }
         self.php.poll();
-        if self.show_php_admin {
+        if self.show_php_admin || self.settings.animations {
             self.show_php_panel(ctx);
         } else {
             self.pending_php_rect = None;
@@ -5324,10 +5330,23 @@ impl KodemoApp {
         } else {
             0.0
         };
+        let animating = slide_t < 0.999;
+        // The first frame of a slide still reads the previous end value, so
+        // "animating" is false exactly when the motion starts. Without asking
+        // for a repaint while the slide is unsettled, the next frame only
+        // arrived on the next input or the one-second idle tick, by which time
+        // the 260 ms animation had already finished and the panel popped.
+        let settled = if self.show_panel {
+            slide_t >= 0.999
+        } else {
+            slide_t <= 0.001
+        };
+        if !settled {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
         if slide_t <= 0.001 {
             return;
         }
-        let animating = slide_t < 0.999;
         let full_height = self.settings.terminal_height.max(150.0);
         let panel_height = (full_height * slide_t).max(1.0);
         let mut close = false;
@@ -5596,13 +5615,23 @@ impl KodemoApp {
         } else {
             0.0
         };
+        let animating = slide_t < 0.999;
+        let settled = if self.show_preview {
+            slide_t >= 0.999
+        } else {
+            slide_t <= 0.001
+        };
+        if !settled {
+            // Keep frames coming from the very first frame of the slide; see
+            // the terminal panel for why "animating" alone is not enough.
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
         if slide_t <= 0.001 {
             if !self.show_preview && self.preview.is_active() {
                 self.preview.stop();
             }
             return;
         }
-        let animating = slide_t < 0.999;
         // The preview is deliberately fixed-width: only the explicit edge
         // drag below may change it. Letting egui resize a panel that contains
         // a reparented X11 child caused the WebView to creep wider on pointer
@@ -5891,6 +5920,36 @@ impl KodemoApp {
         let palette = self.palette.clone();
         let lang = self.lang();
         let screen = ctx.screen_rect();
+        let slide_time = if self.settings.animations { 0.18 } else { 0.0 };
+        let slide_t = if slide_time > 0.0 {
+            // The PHP preview slides with the same smootherstep curve as the
+            // terminal and the live preview, so every panel opens and closes
+            // with one motion language.
+            ctx.animate_bool_with_time_and_easing(
+                Id::new("kodemo-php-slide"),
+                self.show_php_admin,
+                slide_time,
+                |t| t * t * t * (t * (t * 6.0 - 15.0) + 10.0),
+            )
+        } else if self.show_php_admin {
+            1.0
+        } else {
+            0.0
+        };
+        let animating = slide_t < 0.999;
+        let settled = if self.show_php_admin {
+            slide_t >= 0.999
+        } else {
+            slide_t <= 0.001
+        };
+        if !settled {
+            // Same as the other panels: the first slide frame must schedule the
+            // next one, or the motion waits for unrelated input.
+            ctx.request_repaint_after(Duration::from_millis(16));
+        }
+        if slide_t <= 0.001 {
+            return;
+        }
         if self.php_width <= 0.0 {
             self.php_width = (screen.width() * 0.52).clamp(320.0, 760.0);
         }
@@ -5899,7 +5958,7 @@ impl KodemoApp {
         // explicit edge drag owns the interaction, like the live preview: the
         // grab strip sits just left of the WebView and the pointer is kept in
         // it while dragging.
-        if !self.overlay_open(ctx) {
+        if !animating && !self.overlay_open(ctx) {
             let edge = screen.right() - self.php_width;
             let pointer = ctx.input(|i| i.pointer.interact_pos());
             let over_edge = pointer
@@ -5925,15 +5984,31 @@ impl KodemoApp {
                 }
             }
         }
-        let width = self.php_width.clamp(320.0, 980.0);
+        let full_width = self.php_width.clamp(320.0, 980.0);
+        let width = if animating {
+            (full_width * slide_t).max(1.0)
+        } else {
+            full_width
+        };
         let status = self.php.status.clone();
         let mut close = false;
         let mut retry = false;
-        SidePanel::right("kodemo-php-panel")
+        // A distinct id during the slide keeps egui's stored panel state from
+        // being written with the intermediate width.
+        SidePanel::right(if animating {
+            Id::new("kodemo-php-anim")
+        } else {
+            Id::new("kodemo-php-panel")
+        })
             .exact_width(width)
             .resizable(false)
             .frame(Frame::NONE.fill(palette.panel))
             .show(ctx, |ui| {
+                if animating {
+                    // Fade in step with the width curve instead of showing a
+                    // full-opacity panel squeezed into 40 px.
+                    ui.set_opacity(slide_t);
+                }
                 ui.add_space(5.0);
                 ui.horizontal(|ui| {
                     ui.add_space(9.0);

@@ -10,7 +10,7 @@ use crate::syntax::Language;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -795,10 +795,16 @@ impl AiEngine {
         // evict its mmap between prompts and every completion has to read the
         // GGUF back from disk, which is far slower than the generation itself
         // on a modest machine.
+        //
+        // Locking is only worth asking for when the kernel will grant it:
+        // RLIMIT_MEMLOCK is 8 MiB for a normal user, while a model is hundreds
+        // of megabytes. A server that cannot lock then either warns on every
+        // start or aborts, so the limit has to cover the weights first.
         let model_bytes = fs::metadata(model).map(|meta| meta.len()).unwrap_or(0);
         let available_bytes = available_memory_kb().unwrap_or(0) * 1024;
         let pin_model = model_bytes > 0
-            && available_bytes > model_bytes.saturating_add(512 * 1024 * 1024);
+            && available_bytes > model_bytes.saturating_add(512 * 1024 * 1024)
+            && memlock_budget_bytes() >= model_bytes.saturating_add(48 * 1024 * 1024);
         command
             .arg("-m")
             .arg(model)
@@ -827,7 +833,19 @@ impl AiEngine {
             .arg("--prio")
             .arg("2");
         if pin_model {
-            command.arg("--mlock");
+            // llama.cpp replaced `--mlock` with `--load-mode mmap+mlock` in
+            // 2025. Passing the old spelling to a current build makes
+            // llama-server exit immediately with "invalid argument: --mlock",
+            // which Kodemo only saw as the server never becoming ready.
+            match mlock_support(server) {
+                MlockSupport::LoadMode => {
+                    command.arg("--load-mode").arg("mmap+mlock");
+                }
+                MlockSupport::Legacy => {
+                    command.arg("--mlock");
+                }
+                MlockSupport::Unsupported => {}
+            }
         }
         // Prefer the AI threads when the desktop is busy. Negative nice levels
         // need CAP_SYS_NICE, so a normal user silently keeps the default.
@@ -836,6 +854,16 @@ impl AiEngine {
             use std::os::unix::process::CommandExt;
             command.pre_exec(|| {
                 libc::setpriority(libc::PRIO_PROCESS, 0, -5);
+                // The soft limit is often still the 8 MiB default while the
+                // hard limit allows more. Raise it in the child, which is the
+                // process that will mlock the model.
+                let mut limit: libc::rlimit = std::mem::zeroed();
+                if libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) == 0
+                    && limit.rlim_cur < limit.rlim_max
+                {
+                    limit.rlim_cur = limit.rlim_max;
+                    libc::setrlimit(libc::RLIMIT_MEMLOCK, &limit);
+                }
                 Ok(())
             });
         }
@@ -1464,6 +1492,71 @@ pub fn download_instruct_model_blocking(quant: &str) -> Result<PathBuf, String> 
     Ok(target)
 }
 
+/// How the installed llama-server spells "keep the model in RAM".
+enum MlockSupport {
+    /// llama.cpp 2025+: `--load-mode mmap+mlock`.
+    LoadMode,
+    /// Older builds: `--mlock`.
+    Legacy,
+    /// No locking option, or the binary could not be asked.
+    Unsupported,
+}
+
+/// Ask the server itself which option it accepts. Reading `--help` is the only
+/// reliable way: the flag is not tied to any version the client knows about,
+/// and unknown options are fatal instead of ignored.
+fn mlock_support(server: &Path) -> MlockSupport {
+    let mut probe = Command::new(server);
+    if let Some(dir) = server.parent() {
+        probe.env("LD_LIBRARY_PATH", dir);
+    }
+    let output = probe
+        .arg("--help")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output();
+    let Ok(output) = output else {
+        return MlockSupport::Unsupported;
+    };
+    // Newer builds print help on stdout, older ones on stderr.
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    mlock_support_from_help(&text)
+}
+
+fn mlock_support_from_help(help: &str) -> MlockSupport {
+    if help.contains("--load-mode") {
+        MlockSupport::LoadMode
+    } else if help.contains("--mlock") {
+        MlockSupport::Legacy
+    } else {
+        MlockSupport::Unsupported
+    }
+}
+
+/// Bytes this process may lock into RAM (`RLIMIT_MEMLOCK`). `u64::MAX` when
+/// unlimited, 0 when the limit cannot be read.
+#[cfg(unix)]
+fn memlock_budget_bytes() -> u64 {
+    unsafe {
+        let mut limit: libc::rlimit = std::mem::zeroed();
+        if libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut limit) != 0 {
+            return 0;
+        }
+        if limit.rlim_max == libc::RLIM_INFINITY {
+            u64::MAX
+        } else {
+            limit.rlim_max as u64
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn memlock_budget_bytes() -> u64 {
+    u64::MAX
+}
+
 fn available_memory_kb() -> Option<u64> {
     let raw = fs::read_to_string("/proc/meminfo").ok()?;
     raw.lines().find_map(|line| {
@@ -1482,6 +1575,25 @@ fn cache_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mlock_option_matches_server_support() {
+        let modern = "  -lm,   --load-mode MODE   model loading mode (default: auto)\n\
+                      - mmap+mlock: mmap + force system to keep model in RAM";
+        assert!(matches!(
+            mlock_support_from_help(modern),
+            MlockSupport::LoadMode
+        ));
+        let legacy = "  --mlock                   force system to keep model in RAM";
+        assert!(matches!(
+            mlock_support_from_help(legacy),
+            MlockSupport::Legacy
+        ));
+        assert!(matches!(
+            mlock_support_from_help("--no-mmap   do not memory-map the model"),
+            MlockSupport::Unsupported
+        ));
+    }
 
     #[test]
     fn fim_sanitizer_drops_markers() {
