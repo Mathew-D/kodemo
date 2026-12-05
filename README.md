@@ -108,7 +108,7 @@ Kodemo targets machines that other IDEs have left behind.
 | Disk | 40 MB without AI · **~450 MB** with the Q4_0 model · ~550 MB with Q4_K_M |
 | GPU | OpenGL 2.0, or Mesa's software renderer |
 | Display | 1024 × 600 |
-| OS | Linux (X11; Wayland through XWayland), Windows 10, macOS 11 |
+| OS | Linux (X11 or Wayland), Windows 10, macOS 11 |
 | Libraries | `libgl1`, `libx11-6`, `libxkbcommon0`, `libfontconfig1`, `libwebkit2gtk-4.1-0`, `curl` |
 | Optional | `git` for the Git panel, `ffmpeg`/`ffprobe` for SVG and video hover previews, `mpv`/`ffplay` for video hover sound, `pw-play`/`paplay`/`aplay` for low-latency UI cues |
 
